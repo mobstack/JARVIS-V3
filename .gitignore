@@ -1,0 +1,13 @@
+# Downloaded by "Install JARVIS.bat"
+/runtime/
+/runtime.new/
+/models/
+/engines/
+/downloads/
+/python.zip
+
+# Private: settings, log, reminders, what JARVIS remembers
+/data/
+
+__pycache__/
+*.pyc

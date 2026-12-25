@@ -1,0 +1,181 @@
+"""JARVIS's side of the helper process: starts it on demand, ends it when idle, survives it crashing."""
+from __future__ import annotations
+
+import itertools
+import json
+import os
+import struct
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+from ..log import log
+
+
+class HelperError(Exception):
+    pass
+
+
+class Reply:
+    """Result of one request. Use wait(), or pass a callback when sending."""
+
+    def __init__(self, callback=None):
+        self._event = threading.Event()
+        self.header: dict = {}
+        self.data = b""
+        self._callback = callback
+
+    def _set(self, header, data):
+        self.header, self.data = header, data
+        self._event.set()
+        if self._callback:
+            self._callback(self)
+
+    @property
+    def error(self) -> str | None:
+        return self.header.get("error")
+
+    def wait(self, timeout: float) -> "Reply":
+        if not self._event.wait(timeout):
+            raise HelperError("the speech helper did not answer in time")
+        if self.error:
+            raise HelperError(self.error)
+        return self
+
+
+class Helper:
+    def __init__(self, models: Path, idle_seconds: float = 240):
+        self.models, self.idle_seconds = models, idle_seconds
+        self._ids = itertools.count(1)
+        self._lock = threading.RLock()
+        self._pending: dict[int, Reply] = {}
+        self._proc: subprocess.Popen | None = None
+        self._job = None
+        self.last_used = time.monotonic()
+        self.warmed: set[str] = set()
+
+    @property
+    def running(self) -> bool:
+        return self._proc is not None and self._proc.poll() is None
+
+    @property
+    def pid(self) -> int | None:
+        return self._proc.pid if self.running else None
+
+    def _start(self):
+        exe = sys.executable
+        if os.name == "nt" and exe.lower().endswith("python.exe") and os.path.exists(exe[:-10] + "pythonw.exe"):
+            exe = exe[:-10] + "pythonw.exe"
+        flags = 0x08000000 if os.name == "nt" else 0                      # no console window
+        self._proc = subprocess.Popen([exe, "-m", "jarvis.worker", str(self.models)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                      stderr=subprocess.DEVNULL, creationflags=flags)
+        if os.name == "nt":
+            self._tie_to_parent()
+        self.warmed.clear()
+        threading.Thread(target=self._reader, args=(self._proc,), name="helper-replies", daemon=True).start()
+        log.info("speech helper started (pid %s)", self._proc.pid)
+
+    def _tie_to_parent(self):
+        """A job object makes Windows end the helper even if JARVIS itself is killed."""
+        import ctypes as C
+        from ctypes import wintypes as W
+        k = C.WinDLL("kernel32")
+        k.CreateJobObjectW.restype = W.HANDLE
+        k.SetInformationJobObject.argtypes = [W.HANDLE, C.c_int, C.c_void_p, W.DWORD]
+        k.AssignProcessToJobObject.argtypes = [W.HANDLE, W.HANDLE]
+        if self._job is None:
+            self._job = k.CreateJobObjectW(None, None)
+            info = (C.c_ubyte * 144)()
+            C.c_uint32.from_buffer(info, 16).value = 0x2000                # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            k.SetInformationJobObject(self._job, 9, info, 144)
+        k.AssignProcessToJobObject(self._job, int(self._proc._handle))
+
+    def _reader(self, proc):
+        try:
+            while True:
+                head = proc.stdout.read(4)
+                if len(head) < 4:
+                    break
+                h = json.loads(proc.stdout.read(struct.unpack("<I", head)[0]))
+                data = proc.stdout.read(h["n"]) if h.get("n") else b""
+                if "ready" in h:
+                    self.warmed.add(h["ready"])
+                    log.info("%s ready in %d ms", h["ready"], h["ms"])
+                self.last_used = time.monotonic()
+                r = self._pending.pop(h.get("id"), None)
+                if r:
+                    r._set(h, data)
+        except (OSError, ValueError):
+            pass
+        with self._lock:
+            if self._proc is proc:
+                self._proc = None
+            waiting, self._pending = self._pending, {}
+        for r in waiting.values():
+            r._set({"error": "the speech helper stopped unexpectedly"}, b"")
+
+    def send(self, header: dict, payload: bytes = b"", callback=None, expect: bool = True) -> Reply:
+        r = Reply(callback)
+        with self._lock:
+            self.last_used = time.monotonic()
+            if not self.running:
+                self._start()
+            i = next(self._ids)
+            if expect:
+                self._pending[i] = r
+            header = {**header, "id": i, "n": len(payload)}
+            h = json.dumps(header).encode()
+            try:
+                self._proc.stdin.write(struct.pack("<I", len(h)) + h)
+                if payload:
+                    self._proc.stdin.write(payload)
+                self._proc.stdin.flush()
+            except OSError as e:
+                self._pending.pop(i, None)
+                raise HelperError("the speech helper stopped") from e
+        return r
+
+    # -- requests
+    def warm(self, what: str, voice: str = "") -> None:
+        if what not in self.warmed or not self.running:
+            self.send({"op": "warm", "what": what, "voice": voice})
+
+    def transcribe(self, pcm: bytes, rate: int, timeout: float = 40) -> dict:
+        return self.send({"op": "stt", "rate": rate}, pcm).wait(timeout).header
+
+    def speak(self, text: str, voice: str, speed: float, group: int, callback) -> None:
+        self.send({"op": "tts", "text": text, "voice": voice, "speed": speed, "group": group}, callback=callback)
+
+    def cancel(self, group: int) -> None:
+        if self.running:
+            self.send({"op": "cancel", "group": group}, expect=False)
+
+    def chess(self, raw: bytes, w: int, h: int, my_color: str = "", side_to_move: str = "", seconds: float = 1.5, fen: str = "", timeout: float = 45) -> dict:
+        return self.send({"op": "chess", "w": w, "h": h, "my_color": my_color, "side_to_move": side_to_move, "seconds": seconds, "fen": fen}, raw).wait(timeout).header
+
+    def ocr(self, raw: bytes, w: int, h: int, timeout: float = 25) -> list:
+        return self.send({"op": "ocr", "w": w, "h": h}, raw).wait(timeout).header["lines"]
+
+    # -- lifetime
+    def rest_if_idle(self) -> bool:
+        """Ends the helper after a quiet spell. Returns True when nothing is left running."""
+        if not self.running:
+            return True
+        if not self._pending and time.monotonic() - self.last_used > self.idle_seconds:
+            log.info("speech helper idle: releasing its memory")
+            self.stop()
+            return True
+        return False
+
+    def stop(self) -> None:
+        with self._lock:
+            p, self._proc = self._proc, None
+        if p and p.poll() is None:
+            try:
+                p.stdin.close()
+                p.wait(1.0)
+            except (OSError, subprocess.TimeoutExpired):
+                p.kill()
+        self.warmed.clear()

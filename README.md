@@ -1,0 +1,160 @@
+# JARVIS
+
+A voice assistant that lives in the Windows tray. Hold **F5**, speak, let go. He answers aloud, can look at your
+screen when you ask about it, reads chess positions with Stockfish, and does small jobs on the PC.
+
+Windows 10 (1803 or newer) or 11, 64-bit. No administrator rights. Everything stays in this folder.
+
+---
+
+## Install
+
+1. Double-click **`Install JARVIS.bat`**. It downloads the parts below, checks each file's SHA-256 fingerprint,
+   tests every part on your PC, and starts JARVIS. If the connection drops, run it again; it continues where it stopped.
+2. Paste an AI key into the Settings window that opens (next section).
+3. Hold F5 and speak.
+
+| Downloaded part | Size | From |
+|---|---|---|
+| Python 3.13.17, private copy | 11 MB | python.org |
+| NumPy, sherpa-onnx (speech engine), python-chess | 31 MB | pypi.org |
+| Hearing: NVIDIA Parakeet 110M | 103 MB | github.com/k2-fsa |
+| Voice "Swift": Piper, British male | 64 MB | github.com/k2-fsa |
+| Stockfish 19 | 78 MB | github.com/official-stockfish |
+| *Optional* voice "Studio": Kokoro | 334 MB | github.com/k2-fsa |
+
+Later, start him from the **JARVIS** shortcut on the desktop or in the Start menu. To start with Windows:
+right-click the tray icon, *Start with Windows*.
+
+**If you still have the earlier JARVIS (version 2) running, exit it first.** It takes F5 away from every other program.
+
+---
+
+## Connect the AI
+
+Hearing, the voice, chess, reading text and simple commands run on this PC. Thinking and understanding pictures need
+an AI service. Open **Settings → Intelligence** (double-click the tray icon), pick a service, press **Get a key**, paste
+the key, press **Save and test**. That holds a short trial conversation, picture included, and tells you if anything is
+wrong. The key goes into Windows Credential Manager, never into a file.
+
+| Service | Where the key comes from | Good to know |
+|---|---|---|
+| **Claude** (default) | platform.claude.com → sign in → *Billing*: add credit → *API keys*: Create key | Paid by use, separate from a Claude subscription. The only one here with web search built in. |
+| **Gemini** | aistudio.google.com/apikey → *Create API key* | Has a free quota, but on it Google may use what you send, and reviewers may read it. That includes screen pictures. |
+| **ChatGPT models** | platform.openai.com/api-keys → *Create new secret key*; add credit under *Billing* | Paid by use, separate from ChatGPT Plus. |
+| **OpenRouter** | openrouter.ai/keys | One key for many models. |
+| **Ollama** | No key. Install from ollama.com, then run `ollama pull qwen3-vl:4b` | Nothing leaves the PC. Needs a strong graphics card to feel quick. |
+| **Other** | Any OpenAI-compatible address and key | |
+
+You can switch at any time without reinstalling. The conversation carries over.
+
+---
+
+## Use
+
+- **Hold F5, speak, let go.** The microphone opens when the key goes down and closes when it comes up. The tray icon
+  and the small ring on screen show when it is open.
+- **Press F5 while he is speaking** and he stops at once and listens.
+- **A quick tap** of F5 still reaches the program in front, so pages keep refreshing.
+- Double-click the tray icon for Settings. Right-click it for the on/off switches, the monitor to look at, and the
+  conversation window, where you can also type (also under Settings → General). If you don't see the icon, click the ^ near the clock.
+
+Things to say: *What does this mean? · Why am I getting this error? · Summarise what I'm looking at. · What should I
+play here? · Is knight to f3 good? · Open Spotify. · Volume thirty percent. · Remind me in twenty minutes to check the
+oven. · Find my tax letter. · Type a polite reply saying I'll be late. · What's using my memory?*
+
+**Chess.** He finds the board on any monitor, reads it on this PC, checks that the position is legal, asks Stockfish,
+says the move with the reason, and draws an arrow for a few seconds. If a piece is unclear he says so and gives no move.
+To try it, open `tests\try-chess.png` and ask *What should I play here?*
+Engine help during a live game against another person breaks the rules of Chess.com, Lichess and others.
+
+---
+
+## What leaves this PC
+
+| | |
+|---|---|
+| Your voice | Never. It is turned into text here; the recording is not saved. |
+| What you said, as text | Goes to the AI service you chose, with the time and, while screen vision is on, the title of the window in front. |
+| Screen pictures | Only when you ask about the screen, one at a time. He asks before the first one and says who receives it. Not saved. |
+| Chess positions | The picture never leaves. The AI receives the moves as text. |
+| Conversation | Kept in memory only and gone when you exit. Facts you ask him to remember are in `data\memory.txt`. |
+| Log | `data\jarvis.log` has timings and errors, never what was said or seen. |
+
+Switch off the microphone, screen vision or voice from the tray menu. **Settings → Screen → Never: text only** means
+Windows reads the text here and only the text is sent.
+
+## What he asks before doing
+
+Without asking: opening programs and websites, media and volume, switching and closing windows (programs still offer to
+save your work), typing where your cursor is, finding and reading files, making new files, reminders.
+
+**Always asks** (click, or hold F5 and say yes): moving, renaming, copying, adding to or deleting files, any PowerShell command
+(you see the exact command, and installing software goes this way), typing followed by Enter, unusual key combinations, sleep,
+restart, shut down. Deleting means the Recycle Bin. He never overwrites a file. Commands that could do real damage need a
+click; saying yes is not enough. Windows and program folders are off limits.
+
+Once he has read a page, file or your clipboard, anything you did not ask for by name needs your yes, so text on a web
+page cannot make him do things.
+
+---
+
+## If something is wrong
+
+**Settings → General → Test this PC** checks every part and says what is wrong. The result is also in `data\check.txt`.
+
+| | |
+|---|---|
+| F5 does nothing | Another program holds it. He says so at start-up and uses F8 meanwhile. Pick any key in Settings → Talking. |
+| F5 dims the keyboard (Mac) | On a MacBook running Windows, hold **Fn + F5**, or tick *Use all F1, F2, etc. keys as standard function keys* in Boot Camp Control Panel → Keyboard. |
+| F5 does nothing in one program | That program runs as administrator. Windows hides keys from normal programs then. |
+| "Windows is blocking the microphone" | Windows Settings → Privacy → Microphone → switch on microphone access and, at the bottom, *Allow desktop apps to access your microphone*. |
+| "I couldn't hear anything" | Settings → Talking → Which microphone. |
+| Captions but no voice | Windows sound is muted, or the wrong output is selected. |
+| He misunderstands me | He understands English only. |
+| Slow first answer | Hearing and voice are loaded after a rest. Raise *Free speech memory after* in Settings → General. |
+| The key is rejected | Paste it again, without spaces. For Claude and OpenAI, check that the account has credit. |
+| Antivirus stops him | Global hotkeys and screenshots can look suspicious. Allow this folder only if you installed it from here yourself. |
+
+---
+
+## How it is built
+
+Python with direct Windows calls: no Electron, no browser, no UI framework, no keyboard hook, nothing that polls.
+
+- **Resident process**: tray icon, F5, overlay, conversation. Asleep until you press the key.
+- **Helper process** (`jarvis.worker`): hearing, voice, text recognition, chess. Starts when F5 goes down, so it loads
+  while you speak. Ends after four idle minutes, which gives all its memory back.
+
+Measured on your PC (MacBook Pro, Core i5-5287U, Windows 10):
+
+| | |
+|---|---|
+| Idle | 4 to 5 MB in memory (30 MB reserved), no processor time |
+| While you talk | about 420 MB more, given back after four idle minutes |
+| F5 down until the microphone is open | 0.15 s |
+| Understanding a short sentence | 0.1 to 0.2 s |
+| F5 up until the first spoken word, answered on the PC | 0.7 s (an AI answer adds the time the service needs) |
+| Taking a picture of the 2560 x 1600 screen | 0.2 s |
+
+The Studio voice would run at about 1.1 times real time here, too slow to speak without gaps, so Swift is the default.
+
+```
+app\jarvis\app.py          the flow: key down → listen → key up → understand → answer
+app\jarvis\eyes.py         the only place that takes screenshots
+app\jarvis\brain\          personality, conversation, tools and their safety gates, AI services
+app\jarvis\worker\         speech recognition, voice, chessboard reader
+app\jarvis\chessplay\      position checks, Stockfish, reasons in words
+app\jarvis\win\            Windows: hotkey, audio, capture, overlay, tray, settings
+setup\components.json      every download with its address, licence and fingerprint
+tests\                     runtime\python.exe tests\run.py
+```
+
+To add an AI service, add one entry to `app\jarvis\brain\providers\__init__.py`.
+
+**Licences.** This build includes espeak-ng, python-chess and Stockfish (GPL-3.0), so share it only under GPL-3.0 terms.
+Parakeet: CC-BY-4.0, NVIDIA. Kokoro, sherpa-onnx: Apache-2.0. NumPy: BSD. Piper voice: see `models\voice-swift\MODEL_CARD`.
+The board reader was trained for JARVIS on the piece sets published by Lichess; the pictures of boards use Colin M. L. Burnett's
+pieces (GPL-2.0 or later).
+
+**Remove.** Run `Uninstall JARVIS.bat`, then delete the folder.
