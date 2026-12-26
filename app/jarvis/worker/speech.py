@@ -46,6 +46,27 @@ class Ears:
         return tidy(" ".join(t for t in out if t))
 
 
+class Name:
+    """Notices "Hey Jarvis" in a stream of sound (sherpa-onnx keyword spotter, 3 million weights)."""
+
+    def __init__(self, folder: Path):
+        import sherpa_onnx as so
+        f = lambda n: str(folder / f"{n}-epoch-12-avg-2-chunk-16-left-64.int8.onnx")          # noqa: E731
+        self._k = so.KeywordSpotter(tokens=str(folder / "tokens.txt"), encoder=f("encoder"), decoder=f("decoder"), joiner=f("joiner"), num_threads=1, provider="cpu",
+                                    keywords_file=str(Path(__file__).resolve().parent.parent / "assets" / "wake_word.txt"))
+        self._s = self._k.create_stream()
+
+    def heard(self, pcm: bytes) -> bool:
+        self._s.accept_waveform(16000, np.frombuffer(pcm[: len(pcm) & ~1], np.int16).astype(np.float32) / 32768)
+        hit = False
+        while self._k.is_ready(self._s):
+            self._k.decode_stream(self._s)
+            if self._k.get_result(self._s):
+                self._k.reset_stream(self._s)
+                hit = True
+        return hit
+
+
 def _energy(x: np.ndarray, rate: int, ms: int = 20) -> np.ndarray:
     n = int(rate * ms / 1000)
     k = len(x) // n

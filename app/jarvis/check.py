@@ -207,6 +207,21 @@ def run() -> int:
     from .jobs import find_claude
     r(True if find_claude() else None, "Bigger jobs", "Claude Code is installed" if find_claude() else "Claude Code is not installed, so programming and installing from source are not possible")
 
+    # calendar, mail, "Hey Jarvis"
+    import datetime
+    from .accounts import AccountError, Accounts
+    a = Accounts(c)
+    for there, name, test in ((a.has_calendar, "Calendar", lambda: f"{len(a.agenda(datetime.date.today(), 7))} entries in the next 7 days"), (a.has_mail, "Email", lambda: f"{a.mails(unread=True, count=1)[0]} unread in the last two weeks")):
+        if not there:
+            r(None, name, "not connected (Settings, Everyday)")
+            continue
+        try:
+            r(True, name, test())
+        except (AccountError, OSError, ValueError) as e:
+            r(False, name, str(e))
+    there = (paths.MODELS / "wake" / "tokens.txt").exists()
+    r(False if c["wake.enabled"] and not there else None, "Hey Jarvis", ("on" if c["wake.enabled"] else "off") + (", ready to use" if there else ", not downloaded"))
+
     # AI
     from .brain import persona
     from .brain.brain import friendly, rehearse, sample_picture

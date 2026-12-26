@@ -1,4 +1,4 @@
-"""Settings window: five short pages, drawn directly, created only when you open it."""
+"""Settings window: six short pages, drawn directly, created only when you open it."""
 from __future__ import annotations
 
 import ctypes as C
@@ -20,7 +20,7 @@ from .tray import popup
 
 BG, SIDE, CARD, EDGE, HOT = 0xFF0A0E13, 0xFF070A0E, 0xFF111820, 0xFF1D2731, 0xFF1A242E
 SOFT, DIM, CYAN, AMBER, GREEN = 0xFFE9F2F8, 0xFF8CA0AF, 0xFF58D6FF, 0xFFFFB454, 0xFF6FE3B4
-WIDTH, HEIGHT, NAV = 680, 560, 148
+WIDTH, HEIGHT, NAV = 680, 610, 148
 CREF = lambda argb: ((argb & 0xFF) << 16) | (argb & 0xFF00) | ((argb >> 16) & 0xFF)       # noqa: E731
 
 
@@ -36,7 +36,7 @@ class Row:
 
 
 class SettingsWindow:
-    PAGES = ("Talking", "Intelligence", "Voice", "Screen", "General")
+    PAGES = ("Talking", "Intelligence", "Voice", "Screen", "General", "Everyday")
 
     def __init__(self, app):
         self.app, self.page, self.rows = app, 0, []
@@ -84,7 +84,7 @@ class SettingsWindow:
                 Row("hotkey", "Talk key", "Hold it in any program, speak, and let go.", "keys.talk"),
                 Row("hotkey", "Alternative key", "A second key that works the same way, for when another program needs the first.", "keys.alternative", clearable=True),
                 Row("toggle", "Quick taps go through", "A brief tap still reaches the program in front, so F5 keeps refreshing pages.", "keys.pass_quick_tap"),
-                Row("toggle", "Microphone", "Opens only while the key is held. Off means it cannot open at all.", "mic.enabled"),
+                Row("toggle", "Microphone", "Opens only while the key is held, unless Hey Jarvis is on. Off means it cannot open at all.", "mic.enabled"),
                 Row("choice", "Which microphone", "", "mic.device", options=[("", "Windows default")] + mics, shown=names.get(c["mic.device"], "Windows default")),
                 Row("text", "Address me as", "Used now and then. Leave empty for none.", "user.address", cue="sir"),
                 Row("text", "My name", "", "user.name", cue="optional"),
@@ -125,6 +125,17 @@ class SettingsWindow:
                     shown=next((m.label for m in ms if str(m.number) == str(c["vision.monitor"])), "The one I'm using"), width=230),
                 Row("choice", "Sending pictures to the AI service", "Text only: Windows reads the text on this PC and only that text is sent.", "vision.consent", options=list(consent.items()), shown=consent[c["vision.consent"]]),
                 Row("slider", "Chess thinking time", "How long Stockfish may think. Boards are read and analysed on this PC.", "chess.think_seconds", lo=0.5, hi=6.0, show=lambda v: f"{v:.1f} s"),
+            ]
+        if p == 5:
+            has = {n: self.key_status.setdefault(n, bool(keys.load(n))) for n in ("calendar", "mail")}
+            return [
+                Row("toggle", "Hey Jarvis", "Talk without the key. The microphone then stays open; what it hears is checked on this PC and not kept.", "", get=lambda: c["wake.enabled"], set=self._wake),
+                Row("toggle", "Morning summary", "Your first \"good morning\" brings weather, reminders, calendar, email and news.", "brief.morning"),
+                Row("secret", "Calendar address", "Saved. Paste a new one to replace it." if has["calendar"] else "The private iCal address of your calendar. Read only.", "", cue="\u2022" * 20 if has["calendar"] else "https://...  .ics", width=230, name="calendar"),
+                Row("text", "Email address", "He can read your inbox, never send or change it.", "mail.address", cue="you@gmail.com", width=230),
+                Row("secret", "App password", "Saved. Paste a new one to replace it." if has["mail"] else "Not your normal password: one made for JARVIS.", "", cue="\u2022" * 20 if has["mail"] else "from your mail service", width=230, name="mail"),
+                Row("text", "Mail server", "Only if he cannot find it himself.", "mail.server", cue="automatic", width=230),
+                Row("buttons", "", "", buttons=[("Save and test", self._save_accounts, True), ("How to connect", lambda: actions.open_url("https://github.com/mobstack/JARVIS-V3#calendar-and-email"), False)] + ([("Disconnect", self._disconnect, False)] if any(has.values()) else [])),
             ]
         return [
             Row("toggle", "Computer actions", "Open programs, use the mouse and keyboard, manage files. Anything risky always asks first.", "actions.enabled"),
@@ -384,6 +395,8 @@ class SettingsWindow:
             self._say(next(iter(bad.values())).capitalize() + "." if bad else "", AMBER)
         if any(n.startswith("ai.") for n in k):
             self.app.connect()
+        if k & {"mic.enabled", "mic.device", "wake.enabled"}:
+            self.app.set_wake()
         self.app.player.volume = self.app.config["voice.volume"]
         self.app.overlay.enabled_captions = self.app.config["voice.captions"]
         self.app.overlay.position = self.app.config["ui.position"]
@@ -433,7 +446,58 @@ class SettingsWindow:
         self.message, self.message_colour = text, colour
         self.paint()
 
+    def _wake(self):
+        if not self.app.config["wake.enabled"] and not (paths.MODELS / "wake" / "tokens.txt").exists():
+            exe = paths.HOME / "runtime" / "python.exe"
+            actions.shell_open(str(exe), f'"{paths.HOME / "setup" / "install.py"}" --wake')
+            return self._say("The part that listens for your call (17 MB) is being downloaded in the window that just opened. Switch this on again when that is done.", DIM)
+        self._save({"wake.enabled": not self.app.config["wake.enabled"]})
+
     # ---------------------------------------------------------------- buttons
+    def _save_accounts(self):
+        self._store_edits()
+        for r in self.rows:
+            if r.kind == "secret":
+                typed = api.window_text(r.edit).strip()
+                if typed:
+                    keys.save(r.x["name"], typed)
+                    self.key_status[r.x["name"]] = True
+        self.reload()
+        a = self.app.accounts
+        if not a.has_calendar and not a.has_mail:
+            return self._say("Paste a calendar address, or an email address with its app password, first.", AMBER)
+        self._say("Testing...", DIM)
+
+        def test():
+            import datetime
+            good, said = True, []
+            for there, what in ((a.has_calendar, "calendar"), (a.has_mail, "mail")):
+                if not there:
+                    continue
+                try:
+                    if what == "calendar":
+                        said.append(f"Calendar connected: {len(a.agenda(datetime.date.today(), 7))} entries in the next 7 days.")
+                    else:
+                        said.append(f"Email connected: {a.mails(unread=True, count=1)[0]} unread in the last two weeks.")
+                except Exception as e:
+                    good = False
+                    log.info("%s test: %s", what, type(e).__name__)
+                    said.append(f"{what.capitalize()}: {e}." if type(e).__name__ == "AccountError" else f"{what.capitalize()}: it did not work ({type(e).__name__}).")
+            self.app.host.call(self._say, " ".join(said), GREEN if good else AMBER)
+
+        threading.Thread(target=test, name="account-test", daemon=True).start()
+
+    def _disconnect(self):
+        for n in ("calendar", "mail"):
+            keys.save(n, "")
+            self.key_status[n] = False
+        self._save({"mail.address": "", "mail.server": ""})
+        for r in self.rows:
+            if r.kind == "text":
+                api.SetWindowTextW(r.edit, "")
+        self.reload()
+        self._say("Calendar and email are disconnected.", DIM)
+
     def _save_and_test(self):
         self._store_edits()
         c = self.app.config

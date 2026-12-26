@@ -77,6 +77,7 @@ class Helper:
         self.last_used = time.monotonic()
         self.warmed: set[str] = set()
         self.asleep = False
+        self.needed = False                                              # "Hey Jarvis" is on: it may sleep but must not end
         self._woken: dict[str, float] = {}
 
     @property
@@ -113,7 +114,8 @@ class Helper:
                 if "ready" in h:
                     self.warmed.add(h["ready"])
                     log.info("%s ready in %d ms", h["ready"], h["ms"])
-                self.last_used = time.monotonic()
+                if "heard" not in h:
+                    self.last_used = time.monotonic()
                 r = self._pending.pop(h.get("id"), None)
                 if r:
                     r._set(h, data)
@@ -126,12 +128,14 @@ class Helper:
         for r in waiting.values():
             r._set({"error": "the speech helper stopped unexpectedly"}, b"")
 
-    def send(self, header: dict, payload: bytes = b"", callback=None, expect: bool = True) -> Reply:
+    def send(self, header: dict, payload: bytes = b"", callback=None, expect: bool = True, use: bool = True) -> Reply:
+        """use=False: background work that does not count as somebody using the helper."""
         r = Reply(callback)
         with self._lock:
-            self.last_used = time.monotonic()
-            if expect:
-                self.asleep = False
+            if use:
+                self.last_used = time.monotonic()
+                if expect:
+                    self.asleep = False
             if not self.running:
                 self._start()
             i = next(self._ids)
@@ -160,6 +164,10 @@ class Helper:
     def transcribe(self, pcm: bytes, rate: int, timeout: float = 40) -> dict:
         return self.send({"op": "stt", "rate": rate}, pcm).wait(timeout).header
 
+    def listen(self, pcm: bytes, callback) -> None:
+        """Compares a little sound with "Hey Jarvis"."""
+        self.send({"op": "wake"}, pcm, callback, use=False)
+
     def speak(self, text: str, voice: str, speed: float, group: int, callback) -> None:
         self.send({"op": "tts", "text": text, "voice": voice, "speed": speed, "group": group}, callback=callback)
 
@@ -185,13 +193,13 @@ class Helper:
     # -- lifetime
     @property
     def idle(self) -> bool:
-        return not self._pending and time.monotonic() - self.last_used > self.idle_seconds
+        return (self.needed or not self._pending) and time.monotonic() - self.last_used > self.idle_seconds
 
     def rest_if_idle(self, memory_in_use: int) -> bool:
         """After a quiet spell the helper stays ready as long as the PC has memory to spare: loading it again takes seconds. Returns True when nothing is left running."""
         if not self.running:
             return True
-        if self.idle and memory_in_use >= FULL:
+        if self.idle and memory_in_use >= FULL and not self.needed:
             log.info("speech helper idle and memory is short (%d percent in use): ending it", memory_in_use)
             self.stop()
             return True

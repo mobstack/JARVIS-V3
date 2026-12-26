@@ -15,12 +15,13 @@ import sys
 import threading
 import time
 
-from . import keys, paths
+from . import briefing, keys, paths, problems
+from .accounts import Accounts
 from .brain import persona
 from .brain.hands import ordered, points_at_window
 from .brain.brain import Brain, BrainError, Interrupted, friendly
 from .brain.providers import PRESETS, Call, create
-from .brain.quick import Quick, chess_hints, wants_chess, wants_screen, which_monitor, yes_or_no
+from .brain.quick import Quick, chess_hints, clean, wants_chess, wants_screen, which_monitor, yes_or_no
 from .brain.speakable import Chunker, speakable
 from .brain.tools import Toolbox
 from .brain.vault import Vault, open_memory
@@ -30,6 +31,8 @@ from .eyes import Eyes
 from .jobs import Jobs
 from .log import log
 from .reminders import Reminders
+from .shortcuts import Shortcuts
+from .wake import WakeWord
 from .win import actions, api, audio
 from .win.hint import BoardHint
 from .win.host import Host
@@ -196,7 +199,10 @@ class Jarvis:
         self.browser = Browser(paths.ENGINES)
         self.toolbox.apps, self.toolbox.saved, self.toolbox.web = self.apps, self._noted, self.browser
         self.jobs = self.toolbox.jobs = Jobs(self._job_done, self._job_step)
-        self.quick = Quick(actions, self.apps, audio.system_volume, self.config, self._forget, self.reminders, self._last_answer, self.jobs)
+        self.accounts = self.toolbox.accounts = Accounts(self.config)
+        self.shortcuts = self.toolbox.shortcuts = Shortcuts(paths.DATA / "shortcuts.json")
+        self.wake = WakeWord(self.helper, self._deaf, self._called, self._called_with, self._wake_failed)
+        self.quick = Quick(actions, self.apps, audio.system_volume, self.config, self._forget, self.reminders, self._last_answer, self.jobs, self.toolbox.undo)
         self.ptt = PushToTalk(self.host, self._press, self._release, self._tap)
         self.tray = Tray(self.host, self._menu, self.open_settings)
         self.turn: Turn | None = None
@@ -209,6 +215,8 @@ class Jarvis:
         self._captions = ""
         self._ignored_press = False
         self._pointed_at_privacy = -1e9
+        self._said: list[tuple[float, str, str]] = []    # the same with times, for "that went wrong"
+        self._greeted = ""
         self._housekeeping = None
         self._slimmed = False
 
@@ -217,6 +225,7 @@ class Jarvis:
         self.rebind(announce=True)
         self.connect()
         self.reminders.start()
+        self.set_wake()
         self._refresh_tray()
         key = pretty(self.ptt.keys[min(self.ptt.keys)][2]) if self.ptt.keys else pretty(self.config["keys.talk"])
         if self.brain is None:
@@ -239,6 +248,7 @@ class Jarvis:
         if self.question:
             self.question.settle(False)
         self.ptt.unbind()
+        self.wake.stop()
         self.tray.close()
         self.helper.stop()
         self.browser.stop()
@@ -323,6 +333,7 @@ class Jarvis:
             self._interrupt()
         else:
             self.speaker.stop()
+        self.wake.cancel()
         self.recorder.start(self.config["mic.device"])
         self.speaker.wake()
         self.overlay.listening()
@@ -400,10 +411,52 @@ class Jarvis:
         self.hint.hide()
 
     def _level(self) -> float:
-        return self.recorder.level if self.recorder.active else self.player.level
+        return self.recorder.level if self.recorder.active else self.wake.level if self.wake.hearing else self.player.level
+
+    # ---------------------------------------------------------------- "Hey Jarvis"
+    def set_wake(self) -> None:
+        """Follows the settings: on only when it was switched on, the microphone is allowed, and the model is there."""
+        c = self.config
+        want = c["wake.enabled"] and c["mic.enabled"] and (paths.MODELS / "wake" / "tokens.txt").exists()
+        self.helper.needed = want
+        self.wake.stop()
+        if want:
+            self.wake.start(c["mic.device"])
+            self._start_housekeeping()
+        log.info("wake word %s", "on" if want else "off")
+
+    def _deaf(self) -> bool:
+        return self.turn is not None or self.recorder.active or self.question is not None or self.player.speaking or actions.locked()
+
+    def _called(self) -> None:
+        def show():
+            if self.wake.hearing and not self._deaf():
+                self.overlay.listening()
+                self.overlay.live()
+                self.speaker.wake()
+                self._refresh_tray(live=True)
+                threading.Thread(target=self._get_ready, name="get-ready", daemon=True).start()
+        self.host.call(show)
+
+    def _called_with(self, pcm: bytes) -> None:
+        def go():
+            self._refresh_tray()
+            if self._deaf():
+                return
+            turn = self.turn = Turn()
+            self.overlay.thinking("", "")
+            threading.Thread(target=self._converse, args=(turn, audio.Recording(pcm, len(pcm) / 2 / audio.MIC_RATE, 1.0), True), name="conversation", daemon=True).start()
+        self.host.call(go)
+
+    def _wake_failed(self, e: audio.AudioError) -> None:
+        """The microphone was unplugged or the PC has slept: try again quietly."""
+        def later():
+            self.wake.stop()
+            self.host.after(30_000, lambda: self.set_wake() if not self.wake.on else None)
+        self.host.call(later)
 
     # ================================================================ conversation (worker threads)
-    def _converse(self, turn: Turn, rec: audio.Recording) -> None:
+    def _converse(self, turn: Turn, rec: audio.Recording, called: bool = False) -> None:
         try:
             if rec.peak < 0.004:
                 self._ui(turn, self.overlay.notice, "I couldn't hear anything. Is the microphone muted?", 4)
@@ -413,7 +466,15 @@ class Jarvis:
             if not re.search(r"\w", r["text"]):
                 self._ui(turn, self.overlay.notice, "I didn't catch that.", 2.5, False)
                 return
-            self.handle(turn, r["text"])
+            text = r["text"]
+            if called:                                                  # the small model only suspects; his real hearing must find the name too
+                name = re.search(r"\b(?:hey |hi |ok |okay )?(?:[jgy]|ch|tr)[ae]r?v[ie]s\b", text, re.I)
+                if not name:
+                    log.info("wake word: a false alarm")
+                    self._ui(turn, self.overlay.hide)
+                    return
+                text = text[name.start():]
+            self.handle(turn, text)
         except HelperError as e:
             log.warning("helper: %s", e)
             self._ui(turn, self.overlay.notice, f"My hearing failed: {e}.", 6)
@@ -446,9 +507,22 @@ class Jarvis:
         turn.heard = text
         if turn.cancelled:
             return
+        remark = problems.complaint(text)
+        if remark is not None:
+            self._report(turn, text, remark)
+            return
         self._record("You", text)
         self._ui(turn, self.overlay.thinking, text)
-        reply = self._quickly(text)
+        mine = self.shortcuts.match(text)
+        if mine:
+            text = self._shortcut(turn, *mine)
+            if not text:
+                return
+            turn.heard = text
+        elif self._wants_summary(text):
+            self._summary(turn, text)
+            return
+        reply = None if mine else self._quickly(text)
         if reply is not None:
             if reply:
                 self._deliver(turn, reply)
@@ -489,6 +563,52 @@ class Jarvis:
             else:
                 log.warning("AI: %s", e)
             self._apologise(turn, err)
+
+    def _report(self, turn, text: str, remark: str) -> None:
+        """"That went wrong": the last minutes go into a file on this PC."""
+        try:
+            path = problems.save(paths.DATA / "problems", remark, self._said, list(self.toolbox.trace), paths.DATA / "jarvis.log")
+            log.info("problem saved as %s", path.name)
+            reply = "I'm sorry about that. I've saved what happened, so that it can be looked into."
+        except OSError as e:
+            log.warning("problem report: %s", e)
+            reply = "I'm sorry about that, and I couldn't save the details either."
+        self._record("You", text)
+        self._deliver(turn, reply)
+
+    LOCAL = re.compile(r"\b(volume|timer|countdown|mute|unmute)\b", re.I)
+
+    def _shortcut(self, turn, name: str, steps: list[str]) -> str:
+        """Does what he can do by himself at once. Returns the rest for the AI, "" when nothing is left."""
+        rest, said = [], []
+        for s in steps:
+            if turn.cancelled:
+                return ""
+            reply = self._quickly(s) if not rest or self.LOCAL.search(s) else None      # after the first step for the AI only what cannot depend on it
+            if reply is None:
+                rest.append(s.rstrip(". "))
+            elif reply:
+                said.append(reply)
+        log.info("shortcut: %d steps, %d for the AI", len(steps), len(rest))
+        if rest:
+            return ". Then ".join(rest) + "."
+        self._deliver(turn, " ".join([f"{name[0].upper()}{name[1:]}.", *said]))
+        return ""
+
+    def _wants_summary(self, text: str) -> bool:
+        t, now = clean(text), time.localtime()
+        if briefing.ASKED.match(t):
+            return True
+        return bool(briefing.MORNING.match(t)) and self.config["brief.morning"] and 4 <= now.tm_hour < 12 and self._greeted != time.strftime("%F", now)
+
+    def _summary(self, turn, text: str) -> None:
+        self._greeted = time.strftime("%F")
+        self._ui(turn, self.overlay.set_status, "Putting your day together")
+        spoken, shareable = briefing.compose(self.config, self.reminders, self.accounts, turn)
+        hour, sir = time.localtime().tm_hour, self.config["user.address"].strip()
+        self._deliver(turn, f"Good {'morning' if hour < 12 else 'afternoon' if hour < 18 else 'evening'}{', ' + sir if sir else ''}. {spoken}")
+        if self.brain and shareable and not turn.cancelled:
+            self.brain.note(text, shareable)
 
     def _quickly(self, text):
         try:
@@ -729,6 +849,8 @@ class Jarvis:
     def _record(self, who: str, text: str) -> None:
         self.history.append((who, text.strip()))
         del self.history[:-200]
+        self._said.append((time.time(), who, text.strip()))
+        del self._said[:-40]
         if self.transcript_window:
             self.host.call(lambda: self.transcript_window and self.transcript_window.add(who, text.strip()))
 
@@ -747,10 +869,12 @@ class Jarvis:
             self.tray.set("off", "JARVIS: microphone switched off")
         else:
             first = next(iter(self.ptt.keys.values()), None)
-            self.tray.set("ready", f"JARVIS: hold {pretty(first[2])} and speak" if first else "JARVIS: no talk key set")
+            self.tray.set("ready", f"JARVIS: hold {pretty(first[2])} and speak" + (", or say Hey Jarvis (microphone on)" if self.wake.on else "") if first else "JARVIS: no talk key set")
 
     def _toggle(self, key: str) -> None:
         self.config.update({key: not self.config[key]})
+        if key == "mic.enabled":
+            self.set_wake()
         self._refresh_tray()
         if self.settings_window:
             self.settings_window.reload()
@@ -774,6 +898,8 @@ class Jarvis:
         self._interrupt()
         self._forget()
         self.history.clear()
+        self._said.clear()
+        self.toolbox.trace.clear()
         if self.transcript_window:
             self.transcript_window.clear()
         self.overlay.notice("A clean slate.", 2, warn=False)

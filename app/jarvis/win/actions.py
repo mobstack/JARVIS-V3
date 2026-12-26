@@ -563,6 +563,17 @@ def battery() -> tuple[int, bool] | None:
     return None if p.flag == 128 or p.percent == 255 else (p.percent, bool(p.flag & 8))
 
 
+def locked() -> bool:
+    """True while the lock screen or a question from Windows itself covers the desktop."""
+    u = C.WinDLL("user32")
+    u.OpenInputDesktop.restype, u.OpenInputDesktop.argtypes = C.c_void_p, [W.DWORD, W.BOOL, W.DWORD]
+    u.CloseDesktop.argtypes = [C.c_void_p]
+    d = u.OpenInputDesktop(0, False, 0x0100)
+    if d:
+        u.CloseDesktop(d)
+    return not d
+
+
 def memory_in_use() -> int:
     """Percent of the PC's memory."""
     m = MEMORYSTATUSEX()

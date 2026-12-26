@@ -1,7 +1,8 @@
 """Microphone and speakers through WASAPI, the native Windows audio interface.
 
 Recorder  opens the microphone when told to, and closes it when told to. There is no other code
-          path in JARVIS that can open it.
+          path in JARVIS that can open it. It is used while the talk key is held and, only if you
+          switch on "Hey Jarvis", by wake.py all the time.
 Player    plays the voice in short pieces, and goes silent within a few milliseconds of stop().
 """
 from __future__ import annotations
@@ -150,8 +151,9 @@ def _level(pcm: bytes) -> float:
 class Recorder:
     """start() opens the microphone, stop() closes it and returns what was said."""
 
-    def __init__(self, on_live=None, on_error=None):
-        self.on_live, self.on_error = on_live, on_error
+    def __init__(self, on_live=None, on_error=None, on_chunk=None, pace: float = 0.012):
+        """on_chunk: gets the sound piece by piece; nothing is kept then."""
+        self.on_live, self.on_error, self.on_chunk, self.pace = on_live, on_error, on_chunk, pace
         self.level = 0.0
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -199,7 +201,7 @@ class Recorder:
                     if self.on_live:
                         self.on_live()
                     try:
-                        while not self._stop.wait(0.012):
+                        while not self._stop.wait(self.pace):
                             self._drain(cap)
                         self._drain(cap)           # what was said up to the moment of release
                     finally:
@@ -221,6 +223,9 @@ class Recorder:
             size = frames.value * 2
             chunk = bytes(size) if flags.value & 2 or not data.value else C.string_at(data, size)
             cap.call(4, (W.UINT,), frames.value, where="ReleaseBuffer")
+            if self.on_chunk:
+                self.on_chunk(chunk)
+                continue
             self._data += chunk
             self.level = max(_level(chunk), self.level * 0.82)
 

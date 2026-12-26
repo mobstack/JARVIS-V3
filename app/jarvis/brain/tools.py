@@ -10,11 +10,13 @@ that such text could be trying to trigger are raised from "free" to "ask".
 """
 from __future__ import annotations
 
+import collections
 import re
 import time
 from pathlib import Path
 
 from ..log import log
+from ..undo import Undo
 from .hands import Hands
 from .providers import Call
 
@@ -72,6 +74,12 @@ SPECS = [
     _spec("reminder", "Set, list or cancel a spoken reminder or timer.", ["action"], action=E("set", "list", "cancel"), text=S("What to remind them of"),
           in_minutes={"type": "number"}, at=S("Clock time HH:MM, 24-hour, instead of in_minutes"),
           date=S("With at: the day as YYYY-MM-DD, if not the next time that hour comes"), repeat={**E("daily", "weekdays", "weekly"), "description": "With at, only if it should come back"}, number={"type": "integer", "description": "For cancel"}),
+    _spec("calendar", "Read the user's calendar. It cannot be changed from here.", start=S("First day as YYYY-MM-DD; omit for today"), days={"type": "integer", "description": "How many days, 1 to 62; default 1"}),
+    _spec("mail", "Read the user's inbox without marking anything as read. list gives senders and subjects, newest first; read gives one message in full. It cannot send, delete or change mail.", ["action"],
+          action=E("list", "read"), unread={"type": "boolean", "description": "Only unread ones"}, query=S("For list: words to look for"), id={"type": "integer", "description": "For read: the id from the list"}),
+    _spec("shortcut", "The user's own spoken shortcuts: a phrase that stands for several commands. add when they say something like 'when I say study time, open my notes and set the volume to 20'.", ["action"],
+          action=E("add", "remove", "list"), phrase=S("The words they will say"), steps={"type": "array", "items": {"type": "string"}, "description": "For add: one short spoken command per step, in the user's words, such as 'set the volume to 20'"}),
+    _spec("undo", "Take back the last thing you did to a file: moved, renamed, copied, created, added to or deleted. Not for changes inside a program; there, press ctrl+z."),
     _spec("recall", "Search and read the user's own notes: people, projects, plans, decisions, past days. Returns the best matching notes.",
           query=S("Words to look for; a day as YYYY-MM-DD"), note=S("Instead: the exact title of one note to read in full"),
           days={"type": "integer", "description": "Instead, or to narrow the query: only the daily notes of the last so many days"}),
@@ -85,7 +93,14 @@ SPECS = [
 CALM_KEYS = {"ctrl+c", "ctrl+v", "ctrl+x", "ctrl+z", "ctrl+y", "ctrl+a", "ctrl+s", "ctrl+f", "ctrl+t", "ctrl+tab", "ctrl+shift+tab", "ctrl+shift+t", "ctrl+plus", "ctrl+=", "ctrl+-", "ctrl+0",
              "ctrl+home", "ctrl+end", "alt+left", "alt+right", "alt+tab", "space", "esc", "escape", "left", "right", "up", "down", "home", "end", "pageup", "pagedown", "tab", "f5", "f11",
              "win+d", "win+left", "win+right", "win+up", "win+down", "win+shift+s", "m", "k", "j", "l", "f", "ctrl+w"}
-OUTSIDE = {"look_at_screen", "read_screen_text", "clipboard", "files", "run_powershell", "recall", "browse", "control"}
+OUTSIDE = {"look_at_screen", "read_screen_text", "clipboard", "files", "run_powershell", "recall", "browse", "control", "calendar", "mail"}
+
+
+def _from(step: str, heard: str) -> bool:
+    """Is this step made of the user's own words? "45 minutes" may have been "forty five minute"."""
+    said = {w[:5] for w in re.findall(r"[a-z]+", heard.lower())}
+    words = [w[:5] for w in re.findall(r"[a-z]+", step.lower()) if len(w) > 3]
+    return bool(words) and sum(w in said for w in words) >= 0.6 * len(words)
 
 
 class Declined(Exception):
@@ -96,7 +111,9 @@ class Toolbox:
     def __init__(self, pc, eyes, helper, memory, reminders, ask, config, status=lambda text: None, chess=None):
         """pc: win.actions   eyes: Eyes   ask(question, detail, strict) -> bool   status(text): short note on the overlay"""
         self.pc, self.eyes, self.helper, self.memory, self.reminders, self.ask, self.config, self.status, self.chess = pc, eyes, helper, memory, reminders, ask, config, status, chess
-        self.apps = self.web = self.jobs = None
+        self.apps = self.web = self.jobs = self.accounts = self.shortcuts = None
+        self.undo = Undo()
+        self.trace: collections.deque = collections.deque(maxlen=40)      # the last steps, for "that went wrong"; memory only
         from ..win import mouse
         self.hands = Hands(self, mouse, pc)
         self.saved = lambda where, text, gone: None                 # told about every change to the notes, so that none goes unseen
@@ -109,7 +126,13 @@ class Toolbox:
         elif c["vision.consent"] == "text":
             off.add("look_at_screen")
         if not c["actions.enabled"]:
-            off |= {"open_app", "open_website", "window", "media", "type_text", "press_keys", "clipboard", "change_file", "run_powershell", "power", "files", "control"}
+            off |= {"open_app", "open_website", "window", "media", "type_text", "press_keys", "clipboard", "change_file", "run_powershell", "power", "files", "control", "undo"}
+        if self.accounts is None or not self.accounts.has_calendar:
+            off.add("calendar")
+        if self.accounts is None or not self.accounts.has_mail:
+            off.add("mail")
+        if self.shortcuts is None:
+            off.add("shortcut")
         if self.jobs is None or not self.jobs.available or not c["actions.enabled"]:
             off.add("job")
         if not hasattr(self.memory, "recall"):
@@ -139,10 +162,13 @@ class Toolbox:
             ok, out = False, f"Wrong arguments: {e}"
         except Exception as e:                                       # the AI gets the reason and can explain it or try differently
             ok, out = False, f"It did not work: {e}"
-            if type(e).__name__ not in ("ActionError", "ValueError", "HelperError", "BrowserError", "JobError"):
+            if type(e).__name__ not in ("ActionError", "ValueError", "HelperError", "BrowserError", "JobError", "AccountError"):
                 log.exception("tool %s", call.name)
         log.info("tool %s: %s in %d ms", call.name, "ok" if ok else "failed", (time.perf_counter() - t) * 1000)
         parts = out if isinstance(out, list) else [{"t": "text", "text": str(out) or "Done."}]
+        self.trace.append({"at": time.time(), "name": call.name, "args": call.args, "text": " ".join(p.get("text", "(picture)") for p in parts), "error": not ok, "ms": int((time.perf_counter() - t) * 1000)})
+        if call.name in ("type_text", "press_keys", "control"):
+            self.undo.fresh = False
         return {"id": call.id, "name": call.name, "parts": parts, "error": not ok}
 
     def _need(self, question: str, detail: str = "", strict: bool = False):
@@ -345,7 +371,48 @@ class Toolbox:
         if action not in ("create", "create_folder") or turn.outside:
             q = {"delete": "Shall I move this to the Recycle Bin?", "move": "Shall I move or rename this?", "copy": "Shall I copy this?", "append": "Shall I add to this file?"}
             self._need(q.get(action, "Shall I create this?"), str(p) + (f"\nto {target}" if target else "") + (f"\n{content[:240]}" if content and action == "append" else ""))
-        return self.pc.change_file(action, p, target, content)
+        step = self.undo.before(action, p, target)
+        said = self.pc.change_file(action, p, target, content)
+        self.undo.after(step)
+        return said
+
+    def do_undo(self, turn):
+        what = self.undo.last()
+        if what and turn.outside and not turn.said("undo"):
+            self._need("Shall I undo my last change?", what)
+        return self.undo.undo()
+
+    # -- calendar, mail, shortcuts
+    def do_calendar(self, turn, start="", days=1):
+        import datetime as dt
+        from ..accounts import describe
+        first, days = dt.date.fromisoformat(start) if start else dt.date.today(), max(1, min(62, int(days or 1)))
+        self.status("Looking in your calendar")
+        return describe(self.accounts.agenda(first, days, turn), days, first)
+
+    def do_mail(self, turn, action, unread=False, query="", id=0):
+        self.status("Looking in your inbox")
+        if action == "read":
+            return self.accounts.mail(int(id), turn)
+        n, found = self.accounts.mails(bool(unread), query, 15, turn)
+        if not found:
+            return "No such messages" + ("." if query else " in the last two weeks.")
+        return f"{n} {'match' if query else 'in the last two weeks'}{', unread only' if unread else ''}. The newest:\n" + "\n".join(
+            f"- id {m['id']}{' (unread)' if m['unread'] else ''} {m['when']:%a %d %b %H:%M} " .replace("  ", " ") + f"from {m['from']}: {m['subject']}" if m["when"] else f"- id {m['id']} from {m['from']}: {m['subject']}" for m in found)
+
+    def do_shortcut(self, turn, action, phrase="", steps=()):
+        s = self.shortcuts
+        if action == "list":
+            return s.describe()
+        if action == "remove":
+            if turn.outside:
+                self._need("Shall I remove this shortcut?", phrase)
+            return s.remove(phrase)
+        if isinstance(steps, str):
+            steps = [steps]
+        if turn.outside or not turn.said(phrase) or not all(_from(x, turn.heard) for x in steps):      # later it runs as if you had said it, so it must really be yours
+            self._need("Shall I save this shortcut?", f'"{phrase}" will mean:\n' + "\n".join(f"- {x}" for x in steps))
+        return s.add(phrase, list(steps))
 
     def do_run_powershell(self, turn, command, purpose=""):
         strict = bool(self.pc.DANGEROUS.search(command)) or len(command) > 900

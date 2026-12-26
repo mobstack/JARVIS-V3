@@ -1,4 +1,4 @@
-"""API keys live in Windows Credential Manager, encrypted for your Windows account. Never in a file or in the code."""
+"""API keys, the calendar address and the mail password live in Windows Credential Manager, encrypted for your Windows account. Never in a file or in the code."""
 from __future__ import annotations
 
 import ctypes as C
@@ -40,7 +40,7 @@ def save(provider: str, key: str) -> None:
         return
     raw = key.encode()
     buf = C.create_string_buffer(raw, len(raw))
-    c = _CREDENTIAL(Type=1, TargetName=f"JARVIS/{provider}", Comment="API key used by JARVIS", CredentialBlobSize=len(raw),
+    c = _CREDENTIAL(Type=1, TargetName=f"JARVIS/{provider}", Comment="Used by JARVIS", CredentialBlobSize=len(raw),
                     CredentialBlob=C.cast(buf, C.c_void_p), Persist=2, UserName="JARVIS")
     if not a.CredWriteW(C.byref(c), 0):
         raise C.WinError(C.get_last_error())

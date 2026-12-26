@@ -52,7 +52,7 @@ You can switch at any time without reinstalling. The conversation carries over.
 
 ## Use
 
-- **Hold F5, speak, let go.** The microphone opens when the key goes down and closes when it comes up. The tray icon
+- **Hold F5, speak, let go.** The microphone opens when the key goes down and closes when it comes up (unless you switch on *Hey Jarvis*, see below). The tray icon
   and the small ring on screen show when it is open.
 - **Press F5 while he is speaking** and he stops at once and listens.
 - **A quick tap** of F5 still reaches the program in front, so pages keep refreshing.
@@ -84,6 +84,35 @@ installed and signed in on this PC. It works on its own for minutes while you do
 
 **Timers, reminders, sums, volume, battery and the time** are answered on this PC at once, without the AI. When a reminder comes, say
 *Snooze* or *Snooze for five minutes*.
+
+**When something goes wrong,** say *That went wrong*, or *That went wrong, you opened the wrong app*. He saves the last ten minutes (what was said, what he did,
+and the log) as a file in `data\problems`, so that the cause can be found. It stays on this PC. This is the only time he writes down what was said.
+
+**Your own shortcuts.** *When I say study time, open my notes, set the volume to 20 and start a 45-minute timer.* From then on, *Study time* does all of it. *What shortcuts do I have? ·
+Remove the shortcut study time.* They are in `data\shortcuts.json`.
+
+**Undo.** *Undo that* takes back the last thing he did to a file: moved, renamed, copied, created, added to or deleted, and before that the one before. He remembers this until he is closed, and
+leaves a file alone if it has been changed since. For text he typed in a program, he presses Ctrl+Z.
+
+**Morning summary.** Your first *Good morning* of the day brings the weather, reminders, calendar, unread email and three headlines. At any other time: *Give me my daily summary.*
+Switch it off in Settings → Everyday.
+
+**Hey Jarvis.** Settings → Everyday → *Hey Jarvis* lets you talk without the key: *Hey Jarvis, what time is it?* It is off until you switch it on, because the microphone then stays open.
+A small model on this PC compares the sound with that one phrase; nothing is saved or sent until he has heard it. He does not listen for it while he speaks or while the PC is locked. Permission
+still needs a click or F5, so a voice from the television cannot say yes for you.
+
+---
+
+## Calendar and email
+
+Both are optional, read only, and need no API key. Fill them in under Settings → Everyday, then press *Save and test*.
+
+- **Google Calendar:** on calendar.google.com open Settings, choose your calendar on the left, and copy *Secret address in iCal format*. **Outlook:** Settings → Calendar → Shared calendars →
+  *Publish a calendar*, and copy the ICS link. Anyone who has this address can read the calendar, so treat it like a password.
+- **Gmail:** switch on 2-step verification in your Google account, then create an *app password* at myaccount.google.com/apppasswords and paste it with your address. Most other services with IMAP work the
+  same way. Outlook.com and Hotmail no longer allow it.
+- *What do I have tomorrow? · Any important emails? · What did Eva write?* He cannot send, delete or change anything, and nothing is marked as read.
+- Google can take a few hours to show a new event at that address.
 
 ---
 
@@ -124,10 +153,12 @@ If the folder is missing, he falls back to a simple list in `data\memory.txt`.
 | What you said, as text | Goes to the AI service you chose, with the time and, while screen vision is on, the title of the window in front. |
 | Bigger jobs | The task and the files Claude Code reads for it go to Anthropic, through your own Claude account. |
 | Names of buttons and fields | When he works in a program for you, the names of what is in that window go to the AI service, never what is in a password field. |
+| Calendar and email | Only if you connect them. What he looks up to answer you goes to the AI service. For the morning summary it does not: that is put together on this PC. |
+| "Hey Jarvis" | The sound is compared on this PC and forgotten after two seconds. |
 | Screen pictures | Only when you ask about the screen, one at a time. He asks before the first one and says who receives it. Not saved. |
 | Web searches and pages | What he looks up goes to Bing, and to Google News and Wikipedia when Bing finds little. The pages he opens see your internet address, as with any browser. For the weather, Open-Meteo gets the name of the town. |
 | Chess positions | The picture never leaves. The AI receives the moves as text. |
-| Conversation | Kept in memory only and gone when you exit. What he should keep goes into your notes, see the next row. |
+| Conversation | Kept in memory only and gone when you exit, unless you say *That went wrong*. What he should keep goes into your notes, see the next row. |
 | Your notes | They stay in the `JARVIS Memory` folder next to `v3`. The lines in *Facts* and the titles of your people and project notes go to the AI service with every question; other notes only when he looks something up. Notes in a folder called `Private` are never read. |
 | Log | `data\jarvis.log` has timings and errors, never what was said or seen. |
 
@@ -185,6 +216,7 @@ Measured on your PC (MacBook Pro, Core i5-5287U, Windows 10):
 | | |
 |---|---|
 | Idle | 4 to 5 MB in memory (30 MB reserved), practically no processor time |
+| *Hey Jarvis*, if switched on | about a tenth of one processor core while there is sound, almost nothing in silence |
 | Hearing and voice | about 350 MB more while ready, given back when the PC runs short |
 | F5 down until the microphone is open | 0.15 s |
 | Understanding a short sentence | 0.1 to 0.2 s |

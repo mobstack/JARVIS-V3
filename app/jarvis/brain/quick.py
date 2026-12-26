@@ -162,6 +162,7 @@ LEFT = P(r"how (much time|much|long) (is |do i have |have i got )?(left|remainin
 SNOOZE = re.compile(r"^(?:snooze(?: (?:it|that))?|remind me again)(?: (?:for|in) (.+))?$")
 BATTERY = P(r"(what's|what is|how's|how is|check) (the|my) battery( level| doing| percentage)?", r"how much battery (do i have|is left|have i got)( left)?", r"battery( level)?")
 DESKTOP = P(r"show( me)? (the|my) desktop", r"minimi[sz]e (everything|all( (the )?windows)?)")
+UNDO = P(r"undo( (that|it|this|the last (thing|one|change|action)))?", r"(put|bring) (it|that) back", r"take (it|that) back", r"undo what you (just )?did")
 JOB_STOP = P(r"(stop|cancel|abort|end) (the|that|this|my) job")
 SCROLL = re.compile(r"^scroll (?:the page )?(up|down)(?: the page)?( a (?:bit|little)| a lot| more| further)?$")
 LOCK = P(r"lock( (the|my|this))?( (computer|pc|screen|laptop|workstation|machine))?")
@@ -209,8 +210,8 @@ def chess_hints(t: str) -> tuple[str, str]:
 class Quick:
     """answer(text) returns a spoken reply, "" when nothing needs saying, or None when the AI should take over."""
 
-    def __init__(self, pc, apps, volume, config, reset, reminders=None, last=lambda: "", jobs=None):
-        self.pc, self.apps, self.volume, self.config, self.reset, self.reminders, self.last, self.jobs = pc, apps, volume, config, reset, reminders, last, jobs
+    def __init__(self, pc, apps, volume, config, reset, reminders=None, last=lambda: "", jobs=None, undo=None):
+        self.pc, self.apps, self.volume, self.config, self.reset, self.reminders, self.last, self.jobs, self.undo = pc, apps, volume, config, reset, reminders, last, jobs, undo
 
     def _timers(self, t: str) -> str | None:
         r = self.reminders
@@ -277,6 +278,13 @@ class Quick:
                 return reply
         if JOB_STOP.match(t) and self.jobs is not None:
             return "The job is stopped. What it had already changed stays." if self.jobs.stop() else "No job is running."
+        if UNDO.match(t) and self.undo is not None and self.undo.fresh and self.config["actions.enabled"]:      # otherwise it means something in the program in front
+            try:
+                return self.undo.undo()
+            except OSError as e:
+                return f"I couldn't undo that: {e.strerror or e}."
+            except Exception as e:
+                return str(e)
         if BATTERY.match(t):
             b = self.pc.battery()
             return f"{b[0]} percent{', charging' if b[1] else ''}." if b else "This PC has no battery."

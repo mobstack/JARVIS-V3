@@ -25,6 +25,12 @@
      "url": "https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-windows-x86-64-universal.zip",
      "sha256": "3c8bf1f9ea66a09350a40df4f632288285ac206d99f33ab5842c408fc30b48a7"}
   ],
+  "wake": [
+    {"name": "Hey Jarvis (Zipformer keyword spotter, 3.3M)", "kind": "model", "folder": "wake", "size": 17626723, "licence": "Apache-2.0",
+     "keep": ["encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx", "decoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx", "joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx", "tokens.txt"],
+     "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2",
+     "sha256": "f170013b4716e41b62b9bfd809687c207cef798ef9bc6534d524e17af9b6561a"}
+  ],
   "studio": [
     {"name": "Voice, Studio (Kokoro 82M)", "kind": "model", "folder": "voice-studio", "size": 349886476, "licence": "Apache-2.0",
      "keep": ["model.onnx", "voices.bin", "tokens.txt", "lexicon-gb-en.txt", "LICENSE", "espeak-ng-data/"],

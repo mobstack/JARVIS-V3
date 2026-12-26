@@ -279,7 +279,7 @@ def _plain(s: str) -> str:
 
 def headlines(query: str) -> list[tuple[str, str, str]]:
     """Google News, through its public feed. The headline with its date often is the answer."""
-    feed = fetch("https://news.google.com/rss/search?hl=en-US&gl=US&ceid=US:en&q=" + quote_plus(query)).decode("utf-8", "replace")
+    feed = fetch("https://news.google.com/rss" + ("/search" if query else "") + "?hl=en-US&gl=US&ceid=US:en" + ("&q=" + quote_plus(query) if query else "")).decode("utf-8", "replace")
     out = []
     for item in re.findall(r"<item>(.*?)</item>", feed, re.S)[:6]:
         part = {k: _plain(v) for k, v in re.findall(r"<(title|link|pubDate)>(.*?)</\1>", item, re.S)}

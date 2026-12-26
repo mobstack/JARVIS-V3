@@ -19,6 +19,9 @@ DEFAULTS = {
     "actions.enabled": True,
     "web.enabled": True, "user.town": "",                                                # town: for "what's the weather"
     "memory.vault": "", "memory.auto": True,                                             # vault: another folder than the usual one; auto: takes notes without being asked
+    "mail.address": "", "mail.server": "",                                               # server: only when it cannot be guessed. The app password is not here, see keys.py
+    "brief.morning": True,                                                               # the first "good morning" of the day brings the summary
+    "wake.enabled": False,                                                               # "Hey Jarvis": keeps the microphone open
     "helper.idle_minutes": 4,
     "ui.position": "bottom",
 }

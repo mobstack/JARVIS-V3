@@ -83,9 +83,9 @@ class Lane(threading.Thread):
 class Worker:
     def __init__(self, models: Path):
         self.models, self.engines = models, models.parent / "engines"
-        self.ears = self.voice = self.reader = None
+        self.ears = self.voice = self.reader = self.name = None
         self.cancelled: set = set()
-        self.hear, self.speak, self.see, self.touch = Lane("hear"), Lane("speak"), Lane("see"), Lane("touch")
+        self.hear, self.speak, self.see, self.touch, self.call = Lane("hear"), Lane("speak"), Lane("see"), Lane("touch"), Lane("call")
 
     # -- loading on demand
     def _ears(self):
@@ -123,6 +123,12 @@ class Worker:
         loaded = _ms(t)
         text = ears.transcribe(data, h["rate"])
         send({"id": h["id"], "text": text, "ms": _ms(t), "load_ms": loaded})
+
+    def wake(self, h, data, t):
+        if self.name is None:
+            from .speech import Name
+            self.name = Name(self.models / "wake")
+        send({"id": h["id"], "heard": self.name.heard(data)})
 
     def tts(self, h, data, t):
         if h["group"] in self.cancelled:
@@ -165,7 +171,7 @@ class Worker:
         send({"id": h["id"], "found": getattr(elements, h["what"])(*h["args"]), "ms": _ms(t)})
 
     def run(self):
-        lanes = {"ui": (self.touch, self.ui), "stt": (self.hear, self.stt), "tts": (self.speak, self.tts), "chess": (self.see, self.chess), "ocr": (self.see, self.ocr)}
+        lanes = {"wake": (self.call, self.wake), "ui": (self.touch, self.ui), "stt": (self.hear, self.stt), "tts": (self.speak, self.tts), "chess": (self.see, self.chess), "ocr": (self.see, self.ocr)}
         while True:
             h, data = receive()
             if h is None or h["op"] == "exit":

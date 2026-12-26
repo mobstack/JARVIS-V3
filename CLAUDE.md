@@ -55,6 +55,12 @@ Speed matters here: `app._try_window` lists the window before the AI is asked, `
 
 **Memory** (`brain/vault.py`). Long-term memory is an Obsidian vault in `..\JARVIS Memory`, outside the repository so it is never uploaded. `open_memory` falls back to the simple `Memory` class (`data\memory.txt`) when the folder is missing; code tells them apart by `hasattr(memory, "recall")`. The vault only adds and removes single lines and must leave everything else byte-for-byte intact, never reads a `Private` folder, and refuses secrets. Facts and note titles go into every system prompt (`persona.build`); other notes only through the `recall` tool.
 
+**Everyday helpers.** `accounts.py` reads a calendar (secret iCal address) and an inbox (IMAP, always `readonly` and `BODY.PEEK`); both secrets are in `keys.py` and must never appear in an error or the log. `briefing.py` makes the morning summary without the AI; only its second return value may reach `Brain.note`. `shortcuts.py` keeps phrases as sentences: `Jarvis._shortcut` runs what `Quick` can do and hands the rest to the AI with `turn.heard` set to those steps, so a stored step has the user's authority and is only saved without a question if they said it. `undo.py` never overwrites and refuses files changed since.
+
+**"That went wrong"** (`problems.py`) writes `data\problems\*.md` with what was said, the tool calls and the log. When the user reports a problem, read the newest one first.
+
+**Wake word** (`wake.py`, `speech.Name`). Off by default. The helper compares sound (lane `call`), and `_converse(called=True)` drops the request unless the real transcription contains the name. `Helper.needed` keeps the helper alive. A request that began this way gives no extra rights: permission is still a click or the key.
+
 **Settings** (`config.py`). Every key must be in `DEFAULTS`; unknown keys raise, and only values that differ from the default are saved. In `config.set(voice__speed=1.1)` a double underscore stands for a dot.
 
 ## Promises to keep
@@ -62,7 +68,8 @@ Speed matters here: `app._try_window` lists the window before the AI is asked, `
 The README makes these to the user, so a change that affects them must keep them true or update the README:
 
 - Screenshots are taken only in `eyes.py`, which holds the consent rules. Chess pictures never leave the PC.
-- The log never contains what was said or seen, only events and timings.
+- The log never contains what was said or seen, only events and timings. Only `problems.py` writes that down, and only when the user says so.
+- The microphone is open only while the key is held, unless the user has switched on the wake word.
 - API keys live in Windows Credential Manager (`keys.py`), never in a file.
 - Files are never overwritten, and deleting means the Recycle Bin.
 

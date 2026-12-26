@@ -2,6 +2,7 @@
 
     install.py             download, verify and unpack whatever is missing; make shortcuts; start JARVIS
     install.py --studio    add the richer Studio voice
+    install.py --wake      add the part that listens for "Hey Jarvis"
     install.py --remove    remove shortcuts, the start-up entry and saved API keys; then delete the folder yourself
     install.py --no-launch do everything except start JARVIS
 
@@ -209,7 +210,7 @@ def remove() -> None:
     from jarvis.brain.providers import PRESETS
     from jarvis.win import actions
     actions.starts_with_windows(on=False)
-    for name in PRESETS:
+    for name in (*PRESETS, "calendar", "mail"):
         keys.save(name, "")
     say(f"Shortcuts, the start-up entry and saved API keys are gone.\nDelete this folder to finish:\n  {HOME}")
 
@@ -218,12 +219,12 @@ def main() -> int:
     if "--remove" in sys.argv:
         remove()
         return 0
-    studio = "--studio" in sys.argv
+    extra = "studio" if "--studio" in sys.argv else "wake" if "--wake" in sys.argv else ""
     parts = json.loads((HOME / "setup" / "components.json").read_text("utf-8"))
-    wanted = parts["studio"] if studio else parts["base"]
+    wanted = parts[extra or "base"]
     missing = [c for c in wanted if not installed(c)]
     say()
-    if not studio:
+    if not extra:
         close_running()
     if missing:
         total = sum(c["size"] for c in missing)
@@ -239,8 +240,8 @@ def main() -> int:
         shutil.rmtree(DOWNLOADS, ignore_errors=True)
     else:
         say("Everything is already installed.")
-    if studio:
-        say("\nThe Studio voice is ready. Choose it in Settings, Voice.")
+    if extra:
+        say("\nThe Studio voice is ready. Choose it in Settings, Voice." if extra == "studio" else "\nReady. Switch on Hey Jarvis in Settings, Everyday.")
         return 0
     say("Creating shortcuts on the desktop and in the Start menu")
     shortcuts()
@@ -268,6 +269,6 @@ if __name__ == "__main__":
         code = 1
     (HOME / "data").mkdir(exist_ok=True)
     (HOME / "data" / "install.txt").write_text(f"exit code {code}, {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
-    if "--studio" in sys.argv:
+    if "--studio" in sys.argv or "--wake" in sys.argv:
         input("\nPress Enter to close this window.")
     sys.exit(code)
