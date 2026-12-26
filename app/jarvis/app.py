@@ -32,7 +32,7 @@ from .jobs import Jobs
 from .log import log
 from .reminders import Reminders
 from .shortcuts import Shortcuts
-from .wake import WakeWord
+from .wake import WakeWord, without_over
 from .win import actions, api, audio
 from .win.hint import BoardHint
 from .win.host import Host
@@ -468,12 +468,12 @@ class Jarvis:
                 return
             text = r["text"]
             if called:                                                  # the small model only suspects; his real hearing must find the name too
-                name = re.search(r"\b(?:hey |hi |ok |okay )?(?:[jgy]|ch|tr)[ae]r?v[ie]s\b", text, re.I)
+                name = re.search(r"\b(?:hey |hi |ok |okay )?(?:[jgy]|ch|tr)[ae]r?v[ie](?:s|ce|se)\b", text, re.I)
                 if not name:
                     log.info("wake word: a false alarm")
                     self._ui(turn, self.overlay.hide)
                     return
-                text = text[name.start():]
+                text = without_over(text[name.start():])
             self.handle(turn, text)
         except HelperError as e:
             log.warning("helper: %s", e)

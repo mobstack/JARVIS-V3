@@ -164,6 +164,10 @@ class Helper:
     def transcribe(self, pcm: bytes, rate: int, timeout: float = 40) -> dict:
         return self.send({"op": "stt", "rate": rate}, pcm).wait(timeout).header
 
+    def hear(self, pcm: bytes, callback) -> None:
+        """Like transcribe, but without waiting for it."""
+        self.send({"op": "stt", "rate": 16000}, pcm, callback)
+
     def listen(self, pcm: bytes, callback) -> None:
         """Compares a little sound with "Hey Jarvis"."""
         self.send({"op": "wake"}, pcm, callback, use=False)

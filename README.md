@@ -97,7 +97,8 @@ leaves a file alone if it has been changed since. For text he typed in a program
 **Morning summary.** Your first *Good morning* of the day brings the weather, reminders, calendar, unread email and three headlines. At any other time: *Give me my daily summary.*
 Switch it off in Settings → Everyday.
 
-**Hey Jarvis.** Settings → Everyday → *Hey Jarvis* lets you talk without the key: *Hey Jarvis, what time is it?* It is off until you switch it on, because the microphone then stays open.
+**Hey Jarvis.** Settings → Everyday → *Hey Jarvis* lets you talk without the key: *Hey Jarvis, what time is it?*
+He stops listening about a second after you stop speaking. Say *over* at the end, as on a radio, and he answers sooner, even in a noisy room: *Hey Jarvis, open Spotify, over.* It is off until you switch it on, because the microphone then stays open.
 A small model on this PC compares the sound with that one phrase; nothing is saved or sent until he has heard it. He does not listen for it while he speaks or while the PC is locked. Permission
 still needs a click or F5, so a voice from the television cannot say yes for you.
 

@@ -10,7 +10,7 @@ from jarvis.brain.quick import Quick
 from jarvis.brain.tools import Memory, Toolbox
 from jarvis.config import DEFAULTS
 from jarvis.shortcuts import Shortcuts
-from jarvis.wake import STEP, WakeWord
+from jarvis.wake import STEP, WakeWord, without_over
 from jarvis.win import actions
 
 ICS = r"""BEGIN:VCALENDAR
@@ -305,7 +305,8 @@ class Hey(unittest.TestCase):
 
     def setUp(self):
         self.sent, self.called, self.got, self.deaf = [], [], [], False
-        helper = NS(listen=lambda pcm, answer: self.sent.append((pcm, answer)))
+        self.checks = []
+        helper = NS(hear=lambda pcm, answer: self.checks.append((pcm, answer)), listen=lambda pcm, answer: self.sent.append((pcm, answer)))
         self.w = WakeWord(helper, lambda: self.deaf, lambda: self.called.append(1), self.got.append, None, recorder=lambda **k: NS(start=lambda d: None, stop=lambda: None))
         self.w.start()
 
@@ -326,10 +327,10 @@ class Hey(unittest.TestCase):
         self.phrase()
         self.assertEqual(len(self.called), 1)
         self.hear(20, True)
-        self.hear(9, False)
+        self.hear(8, False)
         self.assertEqual(self.got, [])
         self.hear(1, False)
-        self.assertEqual(len(self.got[0]), (18 + 30) * STEP, "with what was said just before he noticed")
+        self.assertEqual(len(self.got[0]), (18 + 29) * STEP, "with what was said just before he noticed")
         self.assertFalse(self.w.hearing)
 
     def test_a_pause_after_his_name(self):
@@ -339,6 +340,48 @@ class Hey(unittest.TestCase):
         self.assertEqual(self.got, [])
         self.hear(10, False)
         self.assertEqual(len(self.got), 1)
+
+    def check(self, text):
+        self.checks.pop()[1](NS(header={"text": text}))
+
+    def test_over_ends_it(self):
+        self.phrase()
+        self.hear(6, True)
+        self.hear(3, False)
+        self.check("Hey Jarvis, what time is it? Over.")
+        self.assertEqual(len(self.got), 1)
+        self.hear(30, False)
+        self.assertEqual(len(self.got), 1, "and only once")
+
+    def test_over_in_the_middle_does_not(self):
+        self.phrase()
+        self.hear(9, True)
+        self.check("Hey Jarvis, move it over")
+        self.hear(9, True)
+        self.check("Hey Jarvis, move it over to the left")
+        self.assertEqual(self.got, [])
+        self.hear(9, True)                                               # and in a room that is never quiet, twice at the end is enough
+        self.check("to the left, over")
+        self.hear(9, True)
+        self.check("to the left, over")
+        self.assertEqual(len(self.got), 1)
+
+    def test_a_late_answer_does_not_end_the_next_request(self):
+        self.phrase()
+        self.hear(6, True)
+        self.hear(3, False)
+        late = self.checks.pop()[1]
+        self.hear(10, False)
+        self.phrase()
+        late(NS(header={"text": "over"}))
+        self.assertEqual(len(self.got), 1)
+        self.assertTrue(self.w.hearing)
+
+    def test_which_over_is_part_of_the_sentence(self):
+        for s, t in (("Hey Jarvis, what time is it over?", "Hey Jarvis, what time is it."), ("What time is it? Over.", "What time is it?"), ("Open Chrome, over.", "Open Chrome."), ("Play some music over", "Play some music.")):
+            self.assertEqual(without_over(s), t)
+        for s in ("Hey Jarvis, is the game over?", "Start over.", "Turn it over", "When is it over?", "Move it over to the left", "Over"):
+            self.assertEqual(without_over(s), s)
 
     def test_deaf_while_busy_and_when_cancelled(self):
         self.deaf = True

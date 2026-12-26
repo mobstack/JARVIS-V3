@@ -59,7 +59,7 @@ Speed matters here: `app._try_window` lists the window before the AI is asked, `
 
 **"That went wrong"** (`problems.py`) writes `data\problems\*.md` with what was said, the tool calls and the log. When the user reports a problem, read the newest one first.
 
-**Wake word** (`wake.py`, `speech.Name`). Off by default. The helper compares sound (lane `call`), and `_converse(called=True)` drops the request unless the real transcription contains the name. `Helper.needed` keeps the helper alive. A request that began this way gives no extra rights: permission is still a click or the key.
+**Wake word** (`wake.py`, `speech.Name`). Off by default. The helper compares sound (lane `call`), and `_converse(called=True)` drops the request unless the real transcription contains the name. `Helper.needed` keeps the helper alive. A request ends after silence (relative to the room's noise) or with the word "over", which the real hearing looks for at short pauses; the keyword model is not reliable for it. A request that began this way gives no extra rights: permission is still a click or the key.
 
 **Settings** (`config.py`). Every key must be in `DEFAULTS`; unknown keys raise, and only values that differ from the default are saved. In `config.set(voice__speed=1.1)` a double underscore stands for a dot.
 
