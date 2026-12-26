@@ -45,6 +45,23 @@ class Reply:
         return self
 
 
+def tie_to_parent(proc: subprocess.Popen, job=None):
+    """A job object makes Windows end the other process even if JARVIS itself is killed. Keep the returned handle."""
+    import ctypes as C
+    from ctypes import wintypes as W
+    k = C.WinDLL("kernel32")
+    k.CreateJobObjectW.restype = W.HANDLE
+    k.SetInformationJobObject.argtypes = [W.HANDLE, C.c_int, C.c_void_p, W.DWORD]
+    k.AssignProcessToJobObject.argtypes = [W.HANDLE, W.HANDLE]
+    if job is None:
+        job = k.CreateJobObjectW(None, None)
+        info = (C.c_ubyte * 144)()
+        C.c_uint32.from_buffer(info, 16).value = 0x2000                    # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        k.SetInformationJobObject(job, 9, info, 144)
+    k.AssignProcessToJobObject(job, int(proc._handle))
+    return job
+
+
 class Helper:
     def __init__(self, models: Path, idle_seconds: float = 240):
         self.models, self.idle_seconds = models, idle_seconds
@@ -72,25 +89,10 @@ class Helper:
         self._proc = subprocess.Popen([exe, "-m", "jarvis.worker", str(self.models)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                       stderr=subprocess.DEVNULL, creationflags=flags)
         if os.name == "nt":
-            self._tie_to_parent()
+            self._job = tie_to_parent(self._proc, self._job)
         self.warmed.clear()
         threading.Thread(target=self._reader, args=(self._proc,), name="helper-replies", daemon=True).start()
         log.info("speech helper started (pid %s)", self._proc.pid)
-
-    def _tie_to_parent(self):
-        """A job object makes Windows end the helper even if JARVIS itself is killed."""
-        import ctypes as C
-        from ctypes import wintypes as W
-        k = C.WinDLL("kernel32")
-        k.CreateJobObjectW.restype = W.HANDLE
-        k.SetInformationJobObject.argtypes = [W.HANDLE, C.c_int, C.c_void_p, W.DWORD]
-        k.AssignProcessToJobObject.argtypes = [W.HANDLE, W.HANDLE]
-        if self._job is None:
-            self._job = k.CreateJobObjectW(None, None)
-            info = (C.c_ubyte * 144)()
-            C.c_uint32.from_buffer(info, 16).value = 0x2000                # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-            k.SetInformationJobObject(self._job, 9, info, 144)
-        k.AssignProcessToJobObject(self._job, int(self._proc._handle))
 
     def _reader(self, proc):
         try:
@@ -157,6 +159,15 @@ class Helper:
 
     def ocr(self, raw: bytes, w: int, h: int, timeout: float = 25) -> list:
         return self.send({"op": "ocr", "w": w, "h": h}, raw).wait(timeout).header["lines"]
+
+    def controls(self, window: int, timeout: float = 12) -> list:
+        return self.send({"op": "ui", "what": "listing", "args": [window]}).wait(timeout).header["found"]
+
+    def element_at(self, x: int, y: int, timeout: float = 5) -> list:
+        return self.send({"op": "ui", "what": "at", "args": [x, y]}).wait(timeout).header["found"]
+
+    def focused(self, timeout: float = 5) -> list:
+        return self.send({"op": "ui", "what": "focused", "args": []}).wait(timeout).header["found"]
 
     # -- lifetime
     def rest_if_idle(self) -> bool:

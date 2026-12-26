@@ -127,7 +127,9 @@ class SettingsWindow:
                 Row("slider", "Chess thinking time", "How long Stockfish may think. Boards are read and analysed on this PC.", "chess.think_seconds", lo=0.5, hi=6.0, show=lambda v: f"{v:.1f} s"),
             ]
         return [
-            Row("toggle", "Computer actions", "Open programs, control sound, type, manage files. Anything risky always asks first.", "actions.enabled"),
+            Row("toggle", "Computer actions", "Open programs, use the mouse and keyboard, manage files. Anything risky always asks first.", "actions.enabled"),
+            Row("toggle", "Web access", "Searches and reads web pages in a browser of his own (Obscura), without your sign-ins, and checks the weather.", "web.enabled"),
+            Row("text", "Your town", "For the weather.", "user.town", cue="e.g. Prague", width=230),
             Row("toggle", "Take notes on his own", "Saves useful things you tell him in your Obsidian vault and says so. Off: only when you ask.", "memory.auto"),
             Row("toggle", "Start with Windows", "Starts quietly in the tray when you sign in.", "", get=actions.starts_with_windows, set=self.app.toggle_autostart),
             Row("slider", "Free speech memory after", "Hearing and voice are unloaded once JARVIS has been idle this long.", "helper.idle_minutes", lo=1, hi=30, show=lambda v: f"{v:.0f} min", whole=True),

@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 from ..log import log
+from .hands import Hands
 from .providers import Call
 
 S = lambda d, **k: {"type": "string", "description": d, **k}                         # noqa: E731
@@ -35,7 +36,12 @@ SPECS = [
           side_to_move={**E("white", "black"), "description": "Only if the user said whose turn it is."},
           fen=S("Optional FEN to analyse instead of the screen, for example after a hypothetical move.")),
     _spec("open_app", "Open an installed application, a Windows folder or a settings page by name.", ["name"], name=S("e.g. Chrome, Visual Studio Code, Downloads, sound settings")),
-    _spec("open_website", "Open a web address or a search in the default browser.", url=S("Full address"), search=S("Search terms, instead of url")),
+    _spec("browse", "Read the web yourself in a separate browser without a window or the user's sign-ins. search first, then open a result by number when the results alone do not answer. "
+          "To use a page: controls lists what can be clicked or filled in.", ["action"], action=E("search", "open", "more", "controls", "fill", "click"), query=S("For search"),
+          page=S("For open: the number of a search result, or a web address"), ref=S("For fill and click: the ref from controls"), text=S("For fill")),
+    _spec("weather", "Current weather and forecast. Use this and not browse for any weather question.", place=S("Town; omit for where the user lives"),
+          days={"type": "integer", "description": "1 to 7, default 3"}, home={"type": "boolean", "description": "true when the user has just said that they live there"}),
+    _spec("open_website", "Show a page or a search in the user's own browser. Only when they ask you to open or show something: you cannot read it there. To find something out, use browse.", url=S("Full address"), search=S("Search terms, instead of url")),
     _spec("window", "List open windows, or focus, minimize, maximize, restore or close one.", ["action"],
           action=E("list", "focus", "minimize", "maximize", "restore", "close"), title=S("Window or program name; omit for the current window")),
     _spec("volume", "Read or change the Windows volume.", level={"type": "integer", "description": "0-100"}, change={"type": "integer", "description": "Relative, e.g. -10"},
@@ -43,6 +49,18 @@ SPECS = [
     _spec("media", "Control whatever is playing.", ["action"], action=E("play_pause", "next", "previous", "stop")),
     _spec("type_text", "Type text at the cursor in the user's current window.", ["text"], text=S("Exactly what to type"), press_enter={"type": "boolean"}),
     _spec("press_keys", "Press a key combination in the current window.", ["keys"], keys=S("e.g. ctrl+c, alt+left, f11, space")),
+    _spec("control", "Use the mouse inside any program on the user's PC, step by step, when they ask you to do something there. controls lists the buttons, fields and links of the window in front, each with a ref; "
+          "then give all the steps you can foresee at once in steps, in order; the answer has the new list. If something is not listed, take a picture with look_at_screen and give x and y. Opening programs and web pages has its own tools.",
+          steps={"type": "array", "description": "One or more steps, instead of the single action below", "items": {"type": "object", "required": ["action"], "properties": {
+              "action": E("click", "double_click", "right_click", "fill", "scroll"), "ref": S("From the latest list"), "text": S("For fill"), "what": S("The thing you mean, in a few words"), "direction": E("down", "up"), "amount": {"type": "integer"}}}},
+          action=E("controls", "click", "double_click", "right_click", "fill", "scroll", "drag"), ref=S("From the latest list, e.g. c12"),
+          x={"type": "integer", "description": "Instead of ref: position in the latest picture, 0 (left) to 1000 (right)"}, y={"type": "integer", "description": "0 (top) to 1000 (bottom)"},
+          to_x={"type": "integer", "description": "For drag"}, to_y={"type": "integer", "description": "For drag"}, what=S("The thing you mean, in a few words, e.g. Save button"), text=S("For fill: replaces what is in the field"),
+          direction=E("down", "up"), amount={"type": "integer", "description": "For scroll: wheel steps, default 5"}),
+    _spec("job", "Hand a bigger job to Claude Code, which works on its own on this PC for minutes: anything with a GitHub repository, programming, installing or setting up software from source, running and testing a project, "
+          "or changing many files. JARVIS reports by himself when it is done. Not for what a single other tool can do.", ["action"], action=E("start", "continue", "status", "stop"),
+          task=S("For start and continue: the whole job in the user's words, with every detail they gave, including what to run, test and report"),
+          folder=S("For start: name or path of the existing project folder to work in; omit only for something new")),
     _spec("clipboard", "Read or replace the clipboard text.", ["action"], action=E("read", "write"), text=S("For write")),
     _spec("files", "Find files by name, list a folder, read a text or Word file, or open something.", ["action"], action=E("find", "list", "read", "open"),
           query=S("For find: words in the file name"), path=S("Folder or file; may start with desktop, documents or downloads")),
@@ -52,7 +70,8 @@ SPECS = [
           command=S("The command"), purpose=S("What it does, in one plain sentence")),
     _spec("pc_status", "CPU, memory, battery, disks and the programs using most memory."),
     _spec("reminder", "Set, list or cancel a spoken reminder or timer.", ["action"], action=E("set", "list", "cancel"), text=S("What to remind them of"),
-          in_minutes={"type": "number"}, at=S("Clock time HH:MM, 24-hour, instead of in_minutes"), number={"type": "integer", "description": "For cancel"}),
+          in_minutes={"type": "number"}, at=S("Clock time HH:MM, 24-hour, instead of in_minutes"),
+          date=S("With at: the day as YYYY-MM-DD, if not the next time that hour comes"), repeat={**E("daily", "weekdays", "weekly"), "description": "With at, only if it should come back"}, number={"type": "integer", "description": "For cancel"}),
     _spec("recall", "Search and read the user's own notes: people, projects, plans, decisions, past days. Returns the best matching notes.",
           query=S("Words to look for; a day as YYYY-MM-DD"), note=S("Instead: the exact title of one note to read in full"),
           days={"type": "integer", "description": "Instead, or to narrow the query: only the daily notes of the last so many days"}),
@@ -66,7 +85,7 @@ SPECS = [
 CALM_KEYS = {"ctrl+c", "ctrl+v", "ctrl+x", "ctrl+z", "ctrl+y", "ctrl+a", "ctrl+s", "ctrl+f", "ctrl+t", "ctrl+tab", "ctrl+shift+tab", "ctrl+shift+t", "ctrl+plus", "ctrl+=", "ctrl+-", "ctrl+0",
              "ctrl+home", "ctrl+end", "alt+left", "alt+right", "alt+tab", "space", "esc", "escape", "left", "right", "up", "down", "home", "end", "pageup", "pagedown", "tab", "f5", "f11",
              "win+d", "win+left", "win+right", "win+up", "win+down", "win+shift+s", "m", "k", "j", "l", "f", "ctrl+w"}
-OUTSIDE = {"look_at_screen", "read_screen_text", "clipboard", "files", "run_powershell", "recall"}
+OUTSIDE = {"look_at_screen", "read_screen_text", "clipboard", "files", "run_powershell", "recall", "browse", "control"}
 
 
 class Declined(Exception):
@@ -77,20 +96,28 @@ class Toolbox:
     def __init__(self, pc, eyes, helper, memory, reminders, ask, config, status=lambda text: None, chess=None):
         """pc: win.actions   eyes: Eyes   ask(question, detail, strict) -> bool   status(text): short note on the overlay"""
         self.pc, self.eyes, self.helper, self.memory, self.reminders, self.ask, self.config, self.status, self.chess = pc, eyes, helper, memory, reminders, ask, config, status, chess
-        self.apps = None
+        self.apps = self.web = self.jobs = None
+        from ..win import mouse
+        self.hands = Hands(self, mouse, pc)
         self.saved = lambda where, text, gone: None                 # told about every change to the notes, so that none goes unseen
 
     def specs(self) -> list:
         c = self.config
         off = set()
         if not c["vision.enabled"]:
-            off |= {"look_at_screen", "read_screen_text", "chess_advice"}
+            off |= {"look_at_screen", "read_screen_text", "chess_advice", "control"}
         elif c["vision.consent"] == "text":
             off.add("look_at_screen")
         if not c["actions.enabled"]:
-            off |= {"open_app", "open_website", "window", "media", "type_text", "press_keys", "clipboard", "change_file", "run_powershell", "power", "files"}
+            off |= {"open_app", "open_website", "window", "media", "type_text", "press_keys", "clipboard", "change_file", "run_powershell", "power", "files", "control"}
+        if self.jobs is None or not self.jobs.available or not c["actions.enabled"]:
+            off.add("job")
         if not hasattr(self.memory, "recall"):
             off.add("recall")
+        if not c["web.enabled"]:
+            off |= {"browse", "weather"}
+        elif self.web is None or not self.web.available:
+            off.add("browse")
         return [s for s in SPECS if s["name"] not in off]
 
     def run(self, call: Call, turn) -> dict:
@@ -104,6 +131,7 @@ class Toolbox:
                 raise ValueError(f"there is no tool called {call.name}")
             out = fn(turn, **{k: v for k, v in call.args.items() if v is not None})
             if call.name in OUTSIDE:
+                turn.only_web = call.name == "browse" and (not turn.outside or getattr(turn, "only_web", False))
                 turn.outside = True
         except Declined:
             out = "The user declined. Do not do it another way; acknowledge briefly."
@@ -111,7 +139,7 @@ class Toolbox:
             ok, out = False, f"Wrong arguments: {e}"
         except Exception as e:                                       # the AI gets the reason and can explain it or try differently
             ok, out = False, f"It did not work: {e}"
-            if type(e).__name__ not in ("ActionError", "ValueError", "HelperError"):
+            if type(e).__name__ not in ("ActionError", "ValueError", "HelperError", "BrowserError", "JobError"):
                 log.exception("tool %s", call.name)
         log.info("tool %s: %s in %d ms", call.name, "ok" if ok else "failed", (time.perf_counter() - t) * 1000)
         parts = out if isinstance(out, list) else [{"t": "text", "text": str(out) or "Done."}]
@@ -131,6 +159,68 @@ class Toolbox:
     def do_chess_advice(self, turn, my_color="", side_to_move="", fen=""):
         self.status("Consulting Stockfish")
         return self.chess(turn, my_color, side_to_move, fen)
+
+    # -- the web
+    def do_browse(self, turn, action, query="", page="", ref="", text=""):
+        """Reading is free. What could carry something of yours to a stranger is not: see _visit, and filling in or pressing anything."""
+        w = self.web
+        if action == "search":
+            if not query.strip():
+                raise ValueError("give a query")
+            if turn.outside and not getattr(turn, "only_web", False) and not turn.said_all(query):
+                self._need("Shall I search the web for this?", query[:400])     # it may contain words from the screen, a file or the notes
+            self.status("Searching the web")
+            return w.search(query, turn) + "\n(These are only snippets and may be out of date. For an exact fact, read a page: browse, action open, page = the number or the address of the site they named.)"
+        if action == "open":
+            n = str(page).strip().rstrip(".")
+            if n.isdigit():
+                if not 0 < int(n) <= len(w.results):
+                    raise ValueError("there is no result with that number")
+                page = w.results[int(n) - 1][1]
+            return self._visit(turn, page)
+        if action == "more":
+            return w.more()
+        if not w.url:
+            raise ValueError("open a page first")
+        if action == "controls":
+            return w.list_controls(turn)
+        name = w.controls.get(ref)
+        if name is None:
+            raise ValueError("no such ref; use controls first")
+        if action == "fill":
+            self._need("Shall I fill this in?", f"{text[:400]}\nin {name[:120]}\non {w.url[:200]}")
+            return w.fill(ref, text, turn)
+        if action != "click":
+            raise ValueError("unknown action")
+        link = w.link_of(ref, turn)
+        if link:
+            return self._visit(turn, link)
+        self._need("Shall I press this?", f"{name[:200]}\non {w.url[:200]}")
+        return w.click(ref, turn)
+
+    def _visit(self, turn, url):
+        """An address can smuggle data out, so once outside text has been read only addresses that were found on a page, or that you named, are free."""
+        from urllib.parse import urlsplit
+        w = self.web
+        if not url:
+            raise ValueError("give a page")
+        host = urlsplit(url if "//" in url else "//" + url).hostname or url
+        named = turn.said(host.removeprefix("www.").split(".")[0])
+        if url not in w.seen and (len(url) > 300 or turn.outside and not named):
+            self._need("Shall I read this page?", url[:400])
+        self.status(f"Reading {host.removeprefix('www.')[:40]}")
+        return w.open(url, turn)
+
+    def do_weather(self, turn, place="", days=3, home=False):
+        from ..browser import weather
+        place = place.strip()
+        if not place and not self.config["user.town"]:
+            raise ValueError("it is not known where the user lives. Ask for the town, then call this again with place and home=true")
+        self.status("Checking the weather")
+        out = weather(place or self.config["user.town"], days or 3)
+        if home and place and turn.said(place.split(",")[0]):
+            self.config.set(user__town=place)
+        return out
 
     # -- applications and windows
     def do_open_app(self, turn, name):
@@ -172,17 +262,50 @@ class Toolbox:
         return "Done."
 
     def do_type_text(self, turn, text, press_enter=False):
-        if turn.outside or press_enter or "\n" in text:
+        if not self.hands.may_type(turn, text, bool(press_enter)) and (turn.outside or press_enter or "\n" in text):
             self._need("Shall I type this" + (" and press Enter?" if press_enter else "?"), text[:600])
         self.pc.type_text(text, bool(press_enter))
         return "Typed."
 
     def do_press_keys(self, turn, keys):
         k = keys.lower().replace(" ", "")
-        if k not in CALM_KEYS or turn.outside and not turn.said("press"):
+        if k not in CALM_KEYS or turn.outside and not turn.said("press") and not self.hands.may_press(turn, k):
             self._need("Shall I press these keys?", keys)
         self.pc.press(k)
         return "Pressed."
+
+    def do_job(self, turn, action, task="", folder=""):
+        from .. import paths
+        from ..jobs import find_folder, named_folder
+        j = self.jobs
+        if action == "status":
+            return j.describe()
+        if action == "stop":
+            return "Stopped. What it had already changed stays." if j.stop() else "No job was running."
+        if not task.strip():
+            raise ValueError("say what the job is")
+        more = action == "continue"
+        if more and j.folder is None:
+            raise ValueError("there is no earlier job; use start")
+        folder = folder.strip() or named_folder(turn.heard) if not more else ""
+        if turn.heard.strip() and turn.heard.strip() not in task:
+            task = f"{task.strip()}\n\nThe user's own words, which count if the above leaves something out: {turn.heard.strip()}"
+        home = paths.Path.home()
+        where = j.folder if more else find_folder(folder, [paths.PROJECTS, home / "Documents", home / "Desktop", home / "Downloads", home / "jarvis", home], paths.PROJECTS)
+        self.pc.guard_location(where / "x")
+        if where == home:
+            raise ValueError("the whole user folder is too much for a job; choose one project folder")
+        own = where == paths.HOME or where in paths.HOME.parents or paths.HOME in where.parents
+        self._need("Shall I hand this job to Claude Code?" + (" It would be changing my own program." if own else ""),
+                   f"{task[:700]}\nin {where}\nIt works alone there: it can change files, install things and run programs.", own or turn.outside)
+        j.start(task, where, more)
+        return f"The job has started in {where.name}. It takes minutes. The user will be told when it is done, so just say that you are on it."
+
+    def do_control(self, turn, action="controls", steps=None, **where):
+        if steps:
+            self.hands.allowed(turn, str(steps[0].get("what") or steps[0].get("action")))
+            return self.hands.steps(turn, steps)
+        return self.hands.act(turn, action, **where)
 
     def do_clipboard(self, turn, action, text=""):
         if action == "write":
@@ -233,12 +356,12 @@ class Toolbox:
     def do_pc_status(self, turn):
         return "\n".join(f"{k}: {v}" for k, v in self.pc.status().items() if v not in (None, {}))
 
-    def do_reminder(self, turn, action, text="", in_minutes=None, at="", number=0):
+    def do_reminder(self, turn, action, text="", in_minutes=None, at="", number=0, date="", repeat=""):
         if action == "list":
             return self.reminders.describe()
         if action == "cancel":
             return self.reminders.cancel(int(number or 0), text)
-        return self.reminders.add(text or "your reminder", in_minutes, at)
+        return self.reminders.add(text or "your reminder", in_minutes, at, date, repeat)
 
     def do_recall(self, turn, query="", note="", days=0):
         self.status("Looking in your notes")

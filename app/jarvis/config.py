@@ -17,6 +17,7 @@ DEFAULTS = {
     "vision.enabled": True, "vision.monitor": "auto", "vision.consent": "ask",            # ask | always | text (local OCR only, no pictures leave the PC)
     "chess.think_seconds": 1.0, "chess.noted": False,                                    # noted: the fair-play remark has been made once
     "actions.enabled": True,
+    "web.enabled": True, "user.town": "",                                                # town: for "what's the weather"
     "memory.vault": "", "memory.auto": True,                                             # vault: another folder than the usual one; auto: takes notes without being asked
     "helper.idle_minutes": 4,
     "ui.position": "bottom",

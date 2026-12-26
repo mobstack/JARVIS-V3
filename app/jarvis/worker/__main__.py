@@ -85,7 +85,7 @@ class Worker:
         self.models, self.engines = models, models.parent / "engines"
         self.ears = self.voice = self.reader = None
         self.cancelled: set = set()
-        self.hear, self.speak, self.see = Lane("hear"), Lane("speak"), Lane("see")
+        self.hear, self.speak, self.see, self.touch = Lane("hear"), Lane("speak"), Lane("see"), Lane("touch")
 
     # -- loading on demand
     def _ears(self):
@@ -159,8 +159,13 @@ class Worker:
         lines = recognise(data, h["w"], h["h"])
         send({"id": h["id"], "lines": lines, "ms": _ms(t)})
 
+    def ui(self, h, data, t):
+        """What a window contains, what lies under a point, what has the keyboard."""
+        from ..win import elements
+        send({"id": h["id"], "found": getattr(elements, h["what"])(*h["args"]), "ms": _ms(t)})
+
     def run(self):
-        lanes = {"stt": (self.hear, self.stt), "tts": (self.speak, self.tts), "chess": (self.see, self.chess), "ocr": (self.see, self.ocr)}
+        lanes = {"ui": (self.touch, self.ui), "stt": (self.hear, self.stt), "tts": (self.speak, self.tts), "chess": (self.see, self.chess), "ocr": (self.see, self.ocr)}
         while True:
             h, data = receive()
             if h is None or h["op"] == "exit":
@@ -182,5 +187,8 @@ def _ms(t: float) -> int:
 
 if __name__ == "__main__":
     _in, _out = _private_channel()
+    if sys.platform == "win32":
+        from ..win.api import make_dpi_aware
+        make_dpi_aware()                                                # places on the screen in real pixels
     Worker(Path(sys.argv[1])).run()
     os._exit(0)

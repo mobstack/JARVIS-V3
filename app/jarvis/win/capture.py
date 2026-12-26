@@ -77,11 +77,8 @@ class Frame:
         """JPEG sized for the vision model. region is (x0, y0, x1, y1) in thousandths of the screen."""
         x, y, w, h = 0, 0, self.w, self.h
         if region:
-            a, b, c, d = (max(0, min(1000, int(v))) for v in region)
-            a, c, b, d = min(a, c), max(a, c), min(b, d), max(b, d)
-            x, y = a * self.w // 1000, b * self.h // 1000
-            w, h = max(64, (c - a) * self.w // 1000), max(64, (d - b) * self.h // 1000)
-            w, h = min(w, self.w - x), min(h, self.h - y)
+            x, y, w, h = part(self.monitor, region)
+            x, y = x - self.monitor.x, y - self.monitor.y
         ow, oh = fit(w, h, max_edge, max_patches)
         if region and max(ow, oh) < 1100:                                  # enlarge small crops so that fine print is legible
             k = min(2.0, 1100 / max(ow, oh))
@@ -91,6 +88,15 @@ class Frame:
             return c.encode(JPEG, quality), ow, oh
         finally:
             c.close()
+
+
+def part(m: Monitor, region) -> tuple[int, int, int, int]:
+    """x, y, width and height on the desktop of a region given in thousandths of the monitor."""
+    a, b, c, d = (max(0, min(1000, int(v))) for v in region)
+    a, c, b, d = min(a, c), max(a, c), min(b, d), max(b, d)
+    x, y = a * m.w // 1000, b * m.h // 1000
+    w, h = max(64, (c - a) * m.w // 1000), max(64, (d - b) * m.h // 1000)
+    return m.x + x, m.y + y, min(w, m.w - x), min(h, m.h - y)
 
 
 def fit(w: int, h: int, max_edge: int, max_patches: int) -> tuple[int, int]:

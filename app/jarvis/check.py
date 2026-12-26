@@ -40,6 +40,8 @@ def run() -> int:
     from .win import actions, api, audio, capture
     from .win.gdip import Canvas
     from .worker.client import Helper, HelperError
+    if sys.stdout:
+        sys.stdout.reconfigure(errors="replace")                       # a console that lacks a letter must not look like a broken part
     silent, r = "--silent" in sys.argv, Report()
     c = Config(paths.DATA / "settings.json")
     print("\n  JARVIS self-test\n")
@@ -181,6 +183,29 @@ def run() -> int:
             r(None if works else False, "Notes", f"no Obsidian vault at {paths.VAULT}; facts go to memory.txt")
     except (OSError, ValueError, IndexError) as e:
         r(False, "Notes", str(e))
+
+    # the web
+    if c["web.enabled"]:
+        from .browser import Browser, BrowserError, weather
+        web = Browser(paths.ENGINES)
+        try:
+            if web.available:
+                t = time.perf_counter()
+                page = web.open("https://example.com")
+                r("Example Domain" in page, "Browser", f"Obscura read a page in {time.perf_counter() - t:.1f} s")
+                t = time.perf_counter()
+                web.search("weather in Prague")
+                r(True, "Web search", f"{len(web.results)} results in {time.perf_counter() - t:.1f} s, the first: {web.results[0][0][:60]}")
+            else:
+                r(None, "Browser", "Obscura is not installed, so web pages cannot be read. Add it as an extension in Claude.")
+            r(True, "Weather", weather("Prague", 1).splitlines()[0])
+        except (BrowserError, OSError, ValueError, KeyError) as e:
+            r(False, "Web", str(e))
+        finally:
+            web.stop()
+
+    from .jobs import find_claude
+    r(True if find_claude() else None, "Bigger jobs", "Claude Code is installed" if find_claude() else "Claude Code is not installed, so programming and installing from source are not possible")
 
     # AI
     from .brain import persona

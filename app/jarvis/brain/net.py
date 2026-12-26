@@ -57,6 +57,9 @@ class Link:
         self._idle: http.client.HTTPConnection | None = None
         self._idle_since = 0.0
         self._busy: http.client.HTTPConnection | None = None
+        self._sock: socket.socket | None = None
+        self._aborts = 0
+        self.patience = 120.0                                   # seconds without a sign of life before a request counts as lost
         self._lock = threading.Lock()
 
     def _connect(self) -> http.client.HTTPConnection:
@@ -102,6 +105,7 @@ class Link:
 
     def open(self, method: str, path: str, headers: dict, body: dict | None, read_timeout: float = 60):
         data = json.dumps(body).encode() if body is not None else None
+        aborts = self._aborts
         for attempt in (0, 1):
             with self._lock:
                 c, self._idle = self._idle, None
@@ -110,15 +114,21 @@ class Link:
                 if c:
                     c.close()
                 c = self._connect()
-            self._busy = c
+            self._busy, self._sock = c, c.sock
+            if self._aborts != aborts:                          # you interrupted while the connection was being made
+                self._busy = None
+                c.close()
+                raise ConnectionAbortedError("interrupted")
             try:
                 c.sock.settimeout(read_timeout)
                 c.request(method, self.prefix + path, data, headers)
                 r = c.getresponse()
+                if c.sock:
+                    c.sock.settimeout(max(30, read_timeout))            # an answer that has begun may pause for longer
                 break
             except (http.client.RemoteDisconnected, ConnectionResetError, BrokenPipeError):
                 c.close()
-                if fresh or attempt:
+                if fresh or attempt or self._aborts != aborts:
                     raise
         if r.status >= 400:
             raw = r.read(20000)
@@ -139,14 +149,31 @@ class Link:
             c.close()
 
     def abort(self) -> None:
-        """Called from another thread when you interrupt: the reading thread wakes up at once."""
-        c = self._busy
-        s = getattr(c, "sock", None)
+        """Called from another thread when you interrupt: the reading thread wakes up at once.
+
+        Closing the handle matters: on Windows a shutdown alone leaves a thread asleep that waits for a silent server.
+        """
+        self._aborts += 1
+        s = self._sock if self._busy else None
         if s:
             try:
                 s.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
+            handle = s.detach()
+            if handle != -1:
+                socket.close(handle)
+
+
+def fetch(url: str, timeout: float = 10, limit: int = 2_000_000) -> bytes:
+    """One small public document, without a key and without anything about you."""
+    u = urlsplit(url)
+    link = Link(f"{u.scheme}://{u.netloc}")
+    try:
+        r = link.open("GET", u.path + ("?" + u.query if u.query else ""), {"user-agent": "JARVIS/3 (personal assistant)"}, None, timeout)
+        return r.read(limit)
+    finally:
+        link.abort()
 
 
 def _error(r, raw: bytes) -> HttpError:

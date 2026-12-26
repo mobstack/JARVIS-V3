@@ -105,8 +105,8 @@ class Providers(unittest.TestCase):
             def stop():
                 time.sleep(0.4)
                 turn.cancelled = True
-                b.provider.link.abort()
                 self.t = time.perf_counter()
+                b.provider.link.abort()
 
             threading.Thread(target=stop).start()
             with self.assertRaises(Interrupted):
@@ -115,6 +115,47 @@ class Providers(unittest.TestCase):
             self.assertTrue(got)
             self.server.delay = 0
             self.assertEqual(self.ask(b, "hello")[0], "Good evening, sir. All is well.")
+
+    def silent(self):
+        """A service that takes the request and never answers."""
+        import socket
+        s = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(s.close)
+        return Brain(create("custom", f"http://127.0.0.1:{s.getsockname()[1]}", "m", "k"), "The AI", lambda: "x", Box()), s
+
+    def test_a_silent_service_can_be_interrupted(self):
+        for warm in (False, True):
+            b, _ = self.silent()
+            if warm:
+                b.warm()
+            turn, ended = Turn(), []
+
+            def ask():
+                try:
+                    b.ask([{"t": "text", "text": "hello"}], turn, lambda s: None, lambda s: None)
+                except Interrupted:
+                    ended.append(time.perf_counter())
+            t = threading.Thread(target=ask, daemon=True)
+            t.start()
+            time.sleep(0.4)
+            turn.cancelled, now = True, time.perf_counter()
+            b.provider.link.abort()
+            t.join(3)
+            self.assertTrue(ended, "still waiting: the next question would be stuck behind this one")
+            self.assertLess(ended[0] - now, 0.3)
+
+    def test_a_silent_service_is_asked_twice_and_then_given_up(self):
+        from jarvis.brain import brain
+        b, _ = self.silent()
+        b.provider.link.patience, slow, brain.SLOW = 0.4, brain.SLOW, 0.1
+        self.addCleanup(setattr, brain, "SLOW", slow)
+        shown, t = [], time.perf_counter()
+        with self.assertRaises(TimeoutError):
+            b.ask([{"t": "text", "text": "hello"}], Turn(), lambda s: None, shown.append)
+        self.assertLess(time.perf_counter() - t, 2)
+        self.assertEqual(shown, ["Still waiting for The AI"] * 2)
+        self.assertEqual(b.provider.link.patience, 0.4)
+        self.assertEqual(b.messages, [])
 
     def test_errors_become_plain_words(self):
         for key, fail, kind in (("wrong", None, "key"), ("test-key", (400, "invalid_request_error", "Your credit balance is too low to access the API."), "billing"),

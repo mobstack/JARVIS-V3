@@ -1,7 +1,7 @@
 import random, sys, time, unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
-from jarvis.brain.quick import Quick, chess_hints, number, wants_chess, wants_screen, which_monitor, yes_or_no
+from jarvis.brain.quick import Quick, calculate, chess_hints, figure, lasting, minutes, number, wants_chess, wants_screen, which_monitor, yes_or_no
 from jarvis.config import DEFAULTS
 
 
@@ -57,6 +57,48 @@ class QuickCommands(unittest.TestCase):
                   "Play some jazz on Spotify", "Open Chrome and search for the weather", "What's the date of the French Revolution?", "Mute Discord", "Lock the file", "Is it going to rain?", "turn off the lights"):
             self.assertIsNone(self.q.answer(s), s)
         self.assertEqual(self.pc.done, [])
+
+    def test_durations_and_figures(self):
+        for s, n in (("ten minutes", 10), ("an hour and a half", 90), ("one and a half hours", 90), ("1 hour 20 minutes", 80), ("one hour and twenty minutes", 80), ("half an hour", 30), ("ninety seconds", 1.5),
+                     ("twenty-five minutes", 25), ("three quarters of an hour", 45), ("a minute", 1), ("two and a half minutes", 2.5), ("the oven", None), ("ten minutes past six", None), ("ten", None), ("", None)):
+            self.assertEqual(minutes(s), n, s)
+        for s, n in (("1,250", 1250), ("3.5", 3.5), ("minus two", -2), ("twelve hundred", 1200), ("two million three hundred thousand", 2300000), ("three point one four", 3.14), ("a hundred and five", 105),
+                     ("one thousand and twenty six", 1026), ("nineteen eighty", None), ("two apples", None), ("a", None), ("", None), ("-7", -7)):
+            self.assertEqual(figure(s), n, s)
+        self.assertEqual([lasting(x) for x in (90, 1.5, 1, 0.5, 60)], ["1 hour and 30 minutes", "1 minute and 30 seconds", "1 minute", "30 seconds", "1 hour"])
+
+    def test_arithmetic(self):
+        for s, r in (("what's 15 percent of 80", "12"), ("what is 15% of 80", "12"), ("what's twelve times seven", "84"), ("how much is 1,250 divided by 4", "312.5"), ("what is ten divided by three", "about 3.33"),
+                     ("what's 3 x 4", "12"), ("what's the square root of 81", "9"), ("what's two to the power of ten", "1,024"), ("what's 5 minus 8", "-3"), ("what's 0.1 plus 0.2", "0.3")):
+            self.assertEqual(calculate(s), r, s)
+        for s in ("what's five divided by zero", "what's the time over there", "what is love", "what's 5 plus 5 plus 5", "what is python 3 minus the batteries", "what's the plus sign"):
+            self.assertIsNone(calculate(s), s)
+
+    def test_timers_without_the_ai(self):
+        import tempfile
+        from jarvis.reminders import Reminders
+
+        class Host:
+            def call(self, fn, *a):
+                pass
+        r = self.q.reminders = Reminders(Path(tempfile.mkdtemp()) / "r.json", Host(), None)
+        self.assertEqual(self.q.answer("How long is left on the timer?"), "There's no timer running.")
+        self.assertEqual(self.q.answer("Set a timer for ten minutes, please."), "10 minutes, starting now.")
+        self.assertIn(self.q.answer("How much time is left?"), ("10 minutes.", "9 minutes and 59 seconds."))
+        self.assertIn("I'll remind you in 20 minutes", self.q.answer("Remind me in twenty minutes to check my oven."))
+        self.assertIn("I'll remind you in 1 hour", self.q.answer("remind me to call Eva in an hour"))
+        self.assertEqual([x for _, x, _ in sorted(r.items)], ["your timer for 10 minutes is up", "check your oven", "call Eva".lower()])
+        self.assertEqual(self.q.answer("Cancel the timer"), "Timer cancelled.")
+        self.assertIsNone(self.q.answer("Snooze"), "nothing has been announced yet")
+        r.last = "check your oven"
+        self.assertEqual(self.q.answer("Snooze for five minutes."), "Again in 5 minutes.")
+        for s in ("Remind me tomorrow at nine to call Eva", "Set an alarm for seven", "Remind me to breathe in"):
+            self.assertIsNone(self.q.answer(s), s)
+
+    def test_say_again(self):
+        self.assertIsNone(self.q.answer("Say that again."))
+        self.q.last = lambda: "The capital is Paris."
+        self.assertEqual(self.q.answer("Sorry, what did you say?") or self.q.answer("What did you say?"), "The capital is Paris.")
 
     def test_numbers_and_consent(self):
         for s, n in (("thirty five", 35), ("50", 50), ("one hundred", 100), ("half", 50), ("full", 100), ("seven", 7), ("banana", None)):

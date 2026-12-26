@@ -86,7 +86,7 @@ class OpenAICompatible:
     def stream(self, system, messages, tools, max_tokens=4096):
         while True:
             try:
-                r = self.link.open("POST", "/chat/completions", self._headers(), self.body(system, messages, tools, max_tokens), 120)
+                r = self.link.open("POST", "/chat/completions", self._headers(), self.body(system, messages, tools, max_tokens), self.link.patience)
                 break
             except HttpError as e:
                 if e.status not in (400, 404, 422) or not self._adapt(e.message):

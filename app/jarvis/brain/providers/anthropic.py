@@ -64,7 +64,7 @@ class Anthropic:
     def stream(self, system, messages, tools, max_tokens=4096):
         while True:
             try:
-                r = self.link.open("POST", "/v1/messages", self._headers(), self.body(system, messages, tools, max_tokens), 75)
+                r = self.link.open("POST", "/v1/messages", self._headers(), self.body(system, messages, tools, max_tokens), self.link.patience)
                 break
             except HttpError as e:
                 if e.status == 400 and not self._adapt(e.message):

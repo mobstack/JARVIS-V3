@@ -12,6 +12,7 @@ from .win.actions import ActionError, active_window
 class Eyes:
     def __init__(self, app):
         self.app = app
+        self.frame: tuple[int, int, int, int] | None = None      # the part of the desktop shown in the last picture, for clicking by position
         self._last: tuple[int, bytes] | None = None             # (monitor, fingerprint) of the last picture sent
 
     def _frame(self, monitor=None) -> capture.Frame:
@@ -50,12 +51,15 @@ class Eyes:
         app = self.app
         with self._frame(monitor) as f:
             mark = f.fingerprint()
-            if region is None and self._last and self._last[0] == f.monitor.number and capture.same_picture(self._last[1], mark) and app.brain and app.brain.has_recent_picture():
+            m = f.monitor
+            whole = (m.x, m.y, f.w, f.h)
+            if region is None and self.frame == whole and self._last and self._last[0] == f.monitor.number and capture.same_picture(self._last[1], mark) and app.brain and app.brain.has_recent_picture():
                 return [{"t": "text", "text": "The screen has not changed since the picture you already have."}]
             size = (1568, 1500) if app.config["ai.provider"] == "ollama" else (2560, 4700)
             data, w, h = f.jpeg(*size, region=region)
             if region is None:
                 self._last = (f.monitor.number, mark)
+            self.frame = whole if region is None else capture.part(m, region)
             count = len(capture.monitors())
         if app.cloud:
             app.status(f"Screen shared with {app.company}")

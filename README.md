@@ -39,7 +39,7 @@ wrong. The key goes into Windows Credential Manager, never into a file.
 
 | Service | Where the key comes from | Good to know |
 |---|---|---|
-| **Claude** (default) | platform.claude.com → sign in → *Billing*: add credit → *API keys*: Create key | Paid by use, separate from a Claude subscription. The only one here with web search built in. |
+| **Claude** (default) | platform.claude.com → sign in → *Billing*: add credit → *API keys*: Create key | Paid by use, separate from a Claude subscription. Has its own web search built in. |
 | **Gemini** | aistudio.google.com/apikey → *Create API key* | Has a free quota, but on it Google may use what you send, and reviewers may read it. That includes screen pictures. |
 | **ChatGPT models** | platform.openai.com/api-keys → *Create new secret key*; add credit under *Billing* | Paid by use, separate from ChatGPT Plus. |
 | **OpenRouter** | openrouter.ai/keys | One key for many models. |
@@ -61,12 +61,43 @@ You can switch at any time without reinstalling. The conversation carries over.
 
 Things to say: *What does this mean? · Why am I getting this error? · Summarise what I'm looking at. · What should I
 play here? · Is knight to f3 good? · Open Spotify. · Volume thirty percent. · Remind me in twenty minutes to check the
-oven. · Find my tax letter. · Type a polite reply saying I'll be late. · What's using my memory?*
+oven. · Remind me every weekday at eight to take my vitamins. · Set a timer for ten minutes. · What's the weather tomorrow? ·
+Who won the last Formula 1 race? · What's 15 percent of 80? · Say that again. · Find my tax letter. · Type a polite reply saying I'll be late. · What's using my memory?*
 
 **Chess.** He finds the board on any monitor, reads it on this PC, checks that the position is legal, asks Stockfish,
 says the move with the reason, and draws an arrow for a few seconds. If a piece is unclear he says so and gives no move.
 To try it, open `tests\try-chess.png` and ask *What should I play here?*
 Engine help during a live game against another person breaks the rules of Chess.com, Lichess and others.
+
+**Working in your programs.** Tell him what to do and he uses the mouse and keyboard for you: *Click Save. · Tick the second box. · Type hello in the name field and click Next. ·
+Scroll down. · In Settings, switch on dark mode.* He finds buttons and fields by their names, and does several steps in a row if needed.
+**To stop him, press F5 or move the mouse yourself.**
+
+**Bigger jobs.** *Install the GitHub repo slugify, integrate it into my robot project, run it and tell me if it works.* He hands such work to **Claude Code**, which must be
+installed and signed in on this PC. It works on its own for minutes while you do something else, and he tells you the result.
+
+- He asks once before it starts and shows the task and the folder. After that it can change files, install things and run programs without asking each time; Claude Code's own
+  safety check refuses dangerous steps.
+- Name the folder of an existing project. Something new goes into `projects` in your user folder.
+- *How is the job going? · Stop the job. · Continue the job and add a test.* F5 does not stop a job. Closing JARVIS does.
+- Jobs count towards the limits of your Claude plan.
+
+**Timers, reminders, sums, volume, battery and the time** are answered on this PC at once, without the AI. When a reminder comes, say
+*Snooze* or *Snooze for five minutes*.
+
+---
+
+## The web
+
+With any AI service, he can search the web and read pages in **Obscura**, a small browser without a window. He uses the one you added to
+Claude as an extension (or a copy in `engines\obscura`), but starts his own private instance: it has none of your sign-ins, and he shares no pages with
+Claude or with your own browser. It closes again when he rests.
+
+- He reads freely, and asks before filling anything in or pressing a button on a page.
+- Once he has read a page, a file or your notes, he asks before opening an address that you did not name and that was not on a page.
+- Some sites turn automated browsers away. He says so and does not try to get around it.
+- The weather comes from Open-Meteo. Tell him where you live, or fill in Settings → General → *Your town*.
+- To switch all of this off: Settings → General → *Web access*.
 
 ---
 
@@ -91,7 +122,10 @@ If the folder is missing, he falls back to a simple list in `data\memory.txt`.
 |---|---|
 | Your voice | Never. It is turned into text here; the recording is not saved. |
 | What you said, as text | Goes to the AI service you chose, with the time and, while screen vision is on, the title of the window in front. |
+| Bigger jobs | The task and the files Claude Code reads for it go to Anthropic, through your own Claude account. |
+| Names of buttons and fields | When he works in a program for you, the names of what is in that window go to the AI service, never what is in a password field. |
 | Screen pictures | Only when you ask about the screen, one at a time. He asks before the first one and says who receives it. Not saved. |
+| Web searches and pages | What he looks up goes to Bing, and to Google News and Wikipedia when Bing finds little. The pages he opens see your internet address, as with any browser. For the weather, Open-Meteo gets the name of the town. |
 | Chess positions | The picture never leaves. The AI receives the moves as text. |
 | Conversation | Kept in memory only and gone when you exit. What he should keep goes into your notes, see the next row. |
 | Your notes | They stay in the `JARVIS Memory` folder next to `v3`. The lines in *Facts* and the titles of your people and project notes go to the AI service with every question; other notes only when he looks something up. Notes in a folder called `Private` are never read. |
@@ -103,12 +137,15 @@ Windows reads the text here and only the text is sent.
 ## What he asks before doing
 
 Without asking: opening programs and websites, media and volume, switching and closing windows (programs still offer to
-save your work), typing where your cursor is, finding and reading files, making new files, reminders.
+save your work), searching and reading the web, typing where your cursor is, finding and reading files, making new files, reminders.
 
-**Always asks** (click, or hold F5 and say yes): moving, renaming, copying, adding to or deleting files, any PowerShell command
+**The mouse** is his only for the request in which you told him to do something; if you did not clearly ask, he asks first. He never types passwords and cannot
+press his own buttons, such as *Allow*. Programs that run as administrator are out of his reach.
+
+**Always asks** (click, or hold F5 and say yes): starting a bigger job, clicking something that sends, deletes, installs, signs in or agrees (unless you said to click it by name), dragging, filling in or pressing something on a web page, moving, renaming, copying, adding to or deleting files, any PowerShell command
 (you see the exact command, and installing software goes this way), typing followed by Enter, unusual key combinations, sleep,
-restart, shut down. Deleting means the Recycle Bin. He never overwrites a file. Commands that could do real damage need a
-click; saying yes is not enough. Windows and program folders are off limits.
+restart, shut down. Deleting means the Recycle Bin. He never overwrites a file. Clicks that could cost money and commands that could do real damage need a
+click of yours; saying yes is not enough. Windows and program folders are off limits.
 
 Once he has read a page, file or your clipboard, anything you did not ask for by name needs your yes, so text on a web
 page cannot make him do things.
@@ -158,6 +195,7 @@ The Studio voice would run at about 1.1 times real time here, too slow to speak 
 ```
 app\jarvis\app.py          the flow: key down → listen → key up → understand → answer
 app\jarvis\eyes.py         the only place that takes screenshots
+app\jarvis\browser.py      web pages through Obscura, search, weather
 app\jarvis\brain\          personality, conversation, tools and their safety gates, AI services
 app\jarvis\worker\         speech recognition, voice, chessboard reader
 app\jarvis\chessplay\      position checks, Stockfish, reasons in words

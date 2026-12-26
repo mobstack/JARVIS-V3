@@ -176,6 +176,31 @@ def active_window() -> str:
     return f"{title[:90]} ({exe.removesuffix('.exe')})" if title else exe.removesuffix(".exe")
 
 
+def front() -> tuple[int, str, str]:
+    """(handle, title, program) of the window you are working in. Never one of JARVIS's own: then the one behind it is brought forward."""
+    h, pid = api.GetForegroundWindow(), W.DWORD()
+    if h:
+        api.GetWindowThreadProcessId(h, C.byref(pid))
+        if pid.value != os.getpid():
+            return h, api.window_text(h), api.process_name(pid.value)
+    others = [w for w in windows() if not api.IsIconic(w[0])]
+    if not others:
+        raise ActionError("No window is open.")
+    focus(others[0][0])
+    return others[0]
+
+
+def middle(h: int) -> tuple[int, int]:
+    r = W.RECT()
+    C.windll.user32.GetWindowRect(W.HWND(h), C.byref(r))
+    return (r.left + r.right) // 2, (r.top + r.bottom) // 2
+
+
+def scroll(notches: int) -> None:
+    from . import mouse
+    mouse.scroll(*middle(front()[0]), notches)
+
+
 def find_window(wanted: str) -> tuple[int, str]:
     w = _simplify(ALIASES.get(wanted.lower().strip(), wanted))
     best, score = None, 0.0
@@ -517,6 +542,13 @@ def _cpu_times():
     api.kernel32.GetSystemTimes(*(C.byref(x) for x in a))
     idle, kern, user = ((x.dwHighDateTime << 32) + x.dwLowDateTime for x in a)
     return idle, kern + user
+
+
+def battery() -> tuple[int, bool] | None:
+    """(percent, charging), or None on a PC without a battery."""
+    p = POWERSTATUS()
+    api.kernel32.GetSystemPowerStatus(C.byref(p))
+    return None if p.flag == 128 or p.percent == 255 else (p.percent, bool(p.flag & 8))
 
 
 def status() -> dict:

@@ -11,6 +11,8 @@ from .providers import Call, Done, Status, Text
 
 MAX_MESSAGES = 40
 MAX_ROUNDS = 8
+MAX_STEPS = 40                             # when working inside a program with the mouse, which takes many small steps
+SLOW = 6.0                                 # seconds of silence before the overlay says that we are still waiting
 
 
 class Interrupted(Exception):
@@ -126,9 +128,11 @@ class Brain:
     def _loop(self, turn, on_text, on_status) -> str:
         said: list[str] = []
         tools = self.toolbox.specs()
-        for _ in range(MAX_ROUNDS):
+        rounds = 0
+        while rounds < (MAX_STEPS if getattr(turn, "control", False) else MAX_ROUNDS):
+            rounds += 1
             calls, done, spoke = [], None, False
-            for ev in self._attempt(turn, tools):
+            for ev in self._attempt(turn, tools, on_status):
                 if turn.cancelled:
                     self.provider.link.abort()
                     raise Interrupted
@@ -167,15 +171,24 @@ class Brain:
                 results.append(self.toolbox.run(c, turn))
             self.messages.append({"role": "tool", "results": results})
             self._age_pictures()
+            self._age_lists()
         on_text(" That took more steps than it should have, so I've stopped there.")
         return "".join(said)
 
-    def _attempt(self, turn, tools):
-        """One request, repeated on brief overloads as long as nothing has been said yet."""
+    def _attempt(self, turn, tools, on_status):
+        """One request, repeated on brief overloads and once on silence, as long as nothing has been said yet."""
+        link = self.provider.link
+        patience = link.patience
         for attempt in range(3):
+            if turn.cancelled:
+                raise Interrupted
             spoken = False
+            slow = threading.Timer(SLOW, lambda: None if turn.cancelled else on_status(f"Still waiting for {self.company}"))
+            slow.daemon = True
+            slow.start()
             try:
                 for ev in self.provider.stream(self.system(), self.messages, tools):
+                    slow.cancel()
                     spoken = spoken or isinstance(ev, Text)
                     yield ev
                 return
@@ -185,10 +198,17 @@ class Brain:
                 log.info("AI service busy (%s), retrying", e.status)
                 if turn.wait(max(e.retry_after, 0.7 * (attempt + 1))):
                     raise Interrupted from None
-            except (OSError, ValueError, AttributeError):
+            except (OSError, ValueError, AttributeError) as e:
                 if turn.cancelled:                                   # the connection was closed on purpose
                     raise Interrupted from None
-                raise
+                if spoken or attempt or not isinstance(e, TimeoutError):
+                    raise
+                log.info("no answer from the AI service, asking again")
+                link.patience = patience * 2.5
+            finally:
+                slow.cancel()
+                if attempt or turn.cancelled:
+                    link.patience = patience
 
     # -- keeping the conversation small and valid
     def _age_pictures(self, keep: int = 1):
@@ -202,6 +222,12 @@ class Brain:
                         seen += 1
                         if seen > keep:
                             parts[i] = {"t": "text", "text": "(an earlier picture of the screen, no longer attached)"}
+
+    def _age_lists(self):
+        """Of the lists of buttons and fields only the newest is of use; the others keep their first line."""
+        old = [r for m in self.messages if m["role"] == "tool" for r in m["results"] if r["name"] == "control"][:-1]
+        for r in old:
+            r["parts"] = [{"t": "text", "text": p["text"].split("\n", 1)[0]} if p["t"] == "text" else p for p in r["parts"]]
 
     def _settle(self, start: int, note: str):
         """Leaves a valid conversation behind after an interruption."""
@@ -218,6 +244,8 @@ class Brain:
             cut = len(self.messages) - MAX_MESSAGES + 8
             while cut < len(self.messages) and self.messages[cut]["role"] != "user":
                 cut += 1
+            if cut == len(self.messages):                            # one long job fills it all: keep that job from its beginning
+                cut = max((i for i, m in enumerate(self.messages) if m["role"] == "user"), default=0)
             self.messages = self.messages[cut:]
         for m in self.messages[:-12]:
             raw = m.get("raw")

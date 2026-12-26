@@ -17,14 +17,17 @@ import time
 
 from . import keys, paths
 from .brain import persona
+from .brain.hands import points_at_window
 from .brain.brain import Brain, BrainError, Interrupted, friendly
-from .brain.providers import PRESETS, create
+from .brain.providers import PRESETS, Call, create
 from .brain.quick import Quick, chess_hints, wants_chess, wants_screen, which_monitor, yes_or_no
 from .brain.speakable import Chunker, speakable
 from .brain.tools import Toolbox
 from .brain.vault import Vault, open_memory
+from .browser import Browser
 from .config import Config
 from .eyes import Eyes
+from .jobs import Jobs
 from .log import log
 from .reminders import Reminders
 from .win import actions, api, audio
@@ -190,8 +193,10 @@ class Jarvis:
         self.eyes = Eyes(self)
         self.reminders = Reminders(paths.DATA / "reminders.json", self.host, self.announce)
         self.toolbox = Toolbox(actions, self.eyes, self.helper, self.memory, self.reminders, self.ask, self.config, self.status, self._chess_tool)
-        self.toolbox.apps, self.toolbox.saved = self.apps, self._noted
-        self.quick = Quick(actions, self.apps, audio.system_volume, self.config, self._forget)
+        self.browser = Browser(paths.ENGINES)
+        self.toolbox.apps, self.toolbox.saved, self.toolbox.web = self.apps, self._noted, self.browser
+        self.jobs = self.toolbox.jobs = Jobs(self._job_done, self._job_step)
+        self.quick = Quick(actions, self.apps, audio.system_volume, self.config, self._forget, self.reminders, self._last_answer, self.jobs)
         self.ptt = PushToTalk(self.host, self._press, self._release, self._tap)
         self.tray = Tray(self.host, self._menu, self.open_settings)
         self.turn: Turn | None = None
@@ -235,6 +240,8 @@ class Jarvis:
         self.ptt.unbind()
         self.tray.close()
         self.helper.stop()
+        self.browser.stop()
+        self.jobs.stop()
         self.host.quit()
 
     def connect(self) -> None:
@@ -256,7 +263,8 @@ class Jarvis:
         search = c["ai.web_search"] and p.kind == "anthropic"
         self.brain = Brain(provider, self.company or "the local model",
                            lambda: persona.build(c["user.name"], c["user.address"], search, self.memory.all(),
-                                                 self.memory.titles() if isinstance(self.memory, Vault) else None, c["memory.auto"]), self.toolbox)
+                                                 self.memory.titles() if isinstance(self.memory, Vault) else None, c["memory.auto"],
+                                                 c["web.enabled"] and self.browser.available), self.toolbox)
         self.brain.messages = old
 
     def rebind(self, announce: bool = False) -> dict:
@@ -290,7 +298,8 @@ class Jarvis:
 
     def _keep_house(self) -> None:
         """Runs once a minute, but only while the helper process is alive."""
-        if self.helper.rest_if_idle():
+        browser_rests = self.browser.rest_if_idle(self.config["helper.idle_minutes"] * 60)
+        if self.helper.rest_if_idle() and browser_rests:
             self.host.cancel(self._housekeeping)
             self._housekeeping = None
             self._slim()
@@ -458,6 +467,8 @@ class Jarvis:
                     parts[1:1] = self._try_look(turn)
             elif self.config["vision.enabled"] and self.config["vision.consent"] != "text" and wants_screen(text):
                 parts[1:1] = self._try_look(turn)
+            elif points_at_window(text) and any(s["name"] == "control" for s in self.toolbox.specs()):
+                parts[1:1] = self._try_window(turn)
             if turn.cancelled:
                 return
             self._think(turn, parts)
@@ -479,6 +490,11 @@ class Jarvis:
         except Exception as e:                                         # a local shortcut that fails is left to the AI
             log.info("shortcut failed: %s", e)
             return None
+
+    def _try_window(self, turn) -> list:
+        """You told him to click or type something: he reads the window first, which saves asking the AI twice."""
+        r = self.toolbox.run(Call("0", "control", {"action": "controls"}), turn)
+        return [] if r["error"] else [{"t": "text", "text": "control has already listed the window for this request:\n" + r["parts"][0]["text"]}]
 
     def _try_look(self, turn) -> list:
         try:
@@ -667,8 +683,23 @@ class Jarvis:
                 if self.overlay.state == "thinking":
                     self.overlay.hide()
 
-    def announce(self, text: str) -> None:
-        """Speaks up unprompted: only for reminders you set."""
+    def _job_step(self, text: str) -> None:
+        def show():
+            if self.turn is None and self.question is None and not self.recorder.active and not self.player.speaking:
+                self.overlay.remark("Job: " + text)
+        self.host.call(show)
+
+    def _job_done(self, folder, report: str, ok: bool) -> None:
+        said = f"The job in {folder.name} {'is finished' if ok else 'did not work out'}. {report}"
+        if self.brain:
+            self.brain.note("(A message from the PC, not from me: the job has ended.)", said)
+        spoken = said if len(said) < 700 else said[:600].rsplit(". ", 1)[0] + ". The rest is in the conversation window."
+        if spoken != said:
+            self._record("Job report", report)
+        self.announce(spoken, "")
+
+    def announce(self, text: str, lead: str = "a reminder: ") -> None:
+        """Speaks up unprompted: only for reminders you set and jobs you gave."""
         def when_free():
             if self.turn is not None or self.recorder.active or self.question is not None or self.player.speaking:
                 self.host.after(1500, when_free)
@@ -678,7 +709,8 @@ class Jarvis:
             sir = self.config["user.address"].strip()
 
             def work():
-                self._deliver(turn, (f"{sir[0].upper()}{sir[1:]}, a reminder: " if sir else "A reminder: ") + text)
+                said = lead + text if lead or not sir else text[0].lower() + text[1:]
+                self._deliver(turn, f"{sir[0].upper()}{sir[1:]}, {said}" if sir else said[0].upper() + said[1:])
                 self.host.call(self._finish_turn, turn)
             self._start_housekeeping()
             threading.Thread(target=work, name="reminder", daemon=True).start()
@@ -689,6 +721,9 @@ class Jarvis:
         del self.history[:-200]
         if self.transcript_window:
             self.host.call(lambda: self.transcript_window and self.transcript_window.add(who, text.strip()))
+
+    def _last_answer(self) -> str:
+        return next((text for who, text in reversed(self.history) if who == "JARVIS"), "")
 
     def _forget(self) -> None:
         if self.brain:

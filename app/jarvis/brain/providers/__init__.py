@@ -66,6 +66,10 @@ def create(name: str, base_url: str, model: str, key: str, effort: str = "low", 
             model = model.replace(".", "-")
     if p.kind == "anthropic":
         from .anthropic import Anthropic
-        return Anthropic(base, model, key, effort, web_search)
-    from .openai_compat import OpenAICompatible
-    return OpenAICompatible(base, model, key, effort, p.quirks)
+        provider = Anthropic(base, model, key, effort, web_search)
+    else:
+        from .openai_compat import OpenAICompatible
+        provider = OpenAICompatible(base, model, key, effort, p.quirks)
+    if name not in ("ollama", "custom"):                             # those may have to load a model first
+        provider.link.patience = 8 if effort == "low" else 75        # a quick model that is silent for longer has usually lost the request
+    return provider

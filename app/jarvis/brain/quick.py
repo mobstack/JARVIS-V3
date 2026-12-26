@@ -33,6 +33,103 @@ def number(text: str) -> int | None:
     return total if seen else None
 
 
+_SMALL = {**_ONES, **_TENS}
+_BIG = {"thousand": 1000, "million": 10**6, "billion": 10**9}
+
+
+def figure(text: str) -> float | None:
+    """A complete number and nothing else: "1,250", "3.5", "minus two", "twelve hundred", "two million three hundred thousand", "three point one four"."""
+    t = text.strip().lower().replace("-", " ") if not re.match(r"-\d", text.strip()) else text.strip()
+    if re.fullmatch(r"-?\d{1,3}(,\d{3})+(\.\d+)?|-?\d+(\.\d+)?", t):
+        return float(t.replace(",", ""))
+    ws = t.split()
+    sign = -1 if ws and ws[0] in ("minus", "negative") else 1
+    ws = ws[1:] if sign < 0 else ws
+    if not ws:
+        return None
+    whole, _, part = " ".join(ws).partition(" point ")
+    total = group = 0.0
+    before = ""
+    for w in whole.split():
+        if w == "and" and before in ("hundred", *_BIG):
+            continue
+        if w == "a" and not before:
+            group = 1
+        elif w in _SMALL or re.fullmatch(r"\d+(\.\d+)?", w):
+            if before and before not in ("hundred", *_BIG) and not (before in _TENS and 0 < _ONES.get(w, 0) < 10):
+                return None                                             # "nineteen eighty" is a year, not 99
+            group += _SMALL[w] if w in _SMALL else float(w)
+        elif w == "hundred" and group:
+            group *= 100
+        elif w in _BIG and group:
+            total, group = total + group * _BIG[w], 0.0
+        else:
+            return None
+        before = w
+    if before == "a":
+        return None
+    if part:
+        digits = [str(_ONES[w]) if _ONES.get(w, 10) < 10 else w if w.isdigit() else None for w in part.split()]
+        if None in digits:
+            return None
+        return sign * float(f"{int(total + group)}.{''.join(digits)}")
+    return sign * (total + group)
+
+
+def spoken_number(x: float) -> str:
+    r = round(x, 0 if abs(x) >= 1e6 else 2 if abs(x) >= 1 else 4)
+    return ("about " if abs(r - x) > 1e-9 * max(1, abs(x)) else "") + (f"{int(r):,}" if r == int(r) else f"{r:,}")
+
+
+_UNIT = {"second": 1 / 60, "minute": 1, "hour": 60, "sec": 1 / 60, "min": 1, "day": 1440}
+
+
+def minutes(text: str) -> float | None:
+    """"ten minutes", "an hour and a half", "1 hour 20 minutes", "half an hour", "two and a half minutes". None unless all of it is a duration."""
+    t = re.sub(r"\b(\w+) and a half (\w+?)s?\b", r"\1 \2 and a half", text.strip().lower().replace("-", " "))
+    t = re.sub(r"\bhalf an? hour\b", "30 minutes", t)
+    t = re.sub(r"\bhalf a minute\b", "30 seconds", t)
+    t = re.sub(r"\b(?:a |three )?quarters? of an hour\b", lambda m: "45 minutes" if "three" in m.group() else "15 minutes", t)
+    total, at = 0.0, 0
+    for m in re.finditer(r"(?:\s*(?:,|and)?\s*)(.+?) (second|minute|hour|sec|min|day)s?\b( and a half)?", t):
+        n = 1 if m.group(1) in ("a", "an") else figure(m.group(1))
+        if m.start() != at or n is None:
+            return None
+        total, at = total + (n + (0.5 if m.group(3) else 0)) * _UNIT[m.group(2)], m.end()
+    return total if at == len(t) and total > 0 else None
+
+
+def lasting(mins: float) -> str:
+    s = round(mins * 60)
+    parts = [(s // 3600, "hour"), (s % 3600 // 60, "minute"), (s % 60 if s < 600 else 0, "second")]
+    return " and ".join(f"{n} {u}{'s' if n != 1 else ''}" for n, u in parts if n) or "a moment"
+
+
+def calculate(t: str) -> str | None:
+    """Arithmetic a language model might get wrong. Two numbers and one operation."""
+    m = re.match(r"^(?:what(?:'s| is)|how much is|calculate|work out) (.+)$", t)
+    if not m:
+        return None
+    q = m.group(1)
+    m = re.match(r"^(.+?) ?(?:percent|per cent|%) of (.+)$", q)
+    if m:
+        a, b, out = figure(m.group(1)), figure(m.group(2)), lambda: a * b / 100
+    elif re.match(r"^the square root of ", q):
+        a = b = figure(q[19:])
+        out = lambda: a ** 0.5 if a >= 0 else None                          # noqa: E731
+    else:
+        m = re.match(r"^(.+?) ?(\+|plus|minus|(?<= )-(?= )|times|multiplied by|(?<=[\d ])x(?=[\d ])|\*|×|divided by|over|/|÷|to the power of) ?(.+)$", q)
+        if not m:
+            return None
+        a, b, op = figure(m.group(1)), figure(m.group(3)), m.group(2)
+        out = {"+": lambda: a + b, "plus": lambda: a + b, "minus": lambda: a - b, "-": lambda: a - b, "divided by": lambda: a / b if b else None, "over": lambda: a / b if b else None, "/": lambda: a / b if b else None,
+               "÷": lambda: a / b if b else None, "to the power of": lambda: a ** b if abs(a) <= 1000 and 0 <= b <= 12 else None}.get(op, lambda: a * b)
+    if a is None or b is None:
+        return None
+    r = out()
+    return None if r is None or abs(r) >= 1e15 else spoken_number(r)
+
+
 def yes_or_no(text: str) -> bool | None:
     t = clean(text)
     if _NO.match(t):
@@ -58,6 +155,15 @@ MUTE, UNMUTE = P(r"mute( (the )?(sound|volume|audio|computer|pc|it))?"), P(r"un 
 PAUSE = P(r"(pause|resume|play)( (the )?(music|video|song|playback|media|it|that))?", r"stop the (music|video|song)", r"(play|pause) or (play|pause)")
 NEXT, PREV = P(r"(play )?(the )?next( (track|song|video|one))?", r"skip( (this|the))?( (track|song|video|one))?"), P(r"(play )?(the )?(previous|last)( (track|song|video|one))", r"go back a (track|song)")
 RESET = P(r"(start|begin) (a )?(new|fresh) conversation", r"new conversation", r"forget (this|our|the) conversation", r"clear (the|our) conversation", r"start over", r"let's start over", r"change the subject")
+REPEAT = P(r"(say|repeat) (that|it)( again)?", r"repeat (that|yourself)", r"what did you (just )?say", r"come again", r"(sorry|pardon)( me)?", r"i (didn't|did not) (hear|catch) (that|you)", r"once more", r"one more time")
+TIMER = (re.compile(r"^(?:set|start|give me|create|make|put on) (?:a |an |the |another )?(?:timer|alarm|countdown) (?:for|of) (.+)$"), re.compile(r"^(?:set|start|give me|create|make|put on) (?:a |an |another )?(.+?) (?:timer|countdown)$"), re.compile(r"^(?:timer|countdown)(?: for)? (.+)$"))
+REMIND = (re.compile(r"^remind me in (?P<t>.+?) (?P<x>(?:to|about|that) .+)$"), re.compile(r"^remind me (?P<x>(?:to|about|that) .+) in (?P<t>.+?)$"))
+LEFT = P(r"how (much time|much|long) (is |do i have |have i got )?(left|remaining)( on (the|my) timer)?", r"how (much time|much|long) is left on (the|my) timer", r"how long (until|till) (the|my) (timer|alarm)( goes off| is done| ends)?")
+SNOOZE = re.compile(r"^(?:snooze(?: (?:it|that))?|remind me again)(?: (?:for|in) (.+))?$")
+BATTERY = P(r"(what's|what is|how's|how is|check) (the|my) battery( level| doing| percentage)?", r"how much battery (do i have|is left|have i got)( left)?", r"battery( level)?")
+DESKTOP = P(r"show( me)? (the|my) desktop", r"minimi[sz]e (everything|all( (the )?windows)?)")
+JOB_STOP = P(r"(stop|cancel|abort|end) (the|that|this|my) job")
+SCROLL = re.compile(r"^scroll (?:the page )?(up|down)(?: the page)?( a (?:bit|little)| a lot| more| further)?$")
 LOCK = P(r"lock( (the|my|this))?( (computer|pc|screen|laptop|workstation|machine))?")
 OPEN = re.compile(r"^(?:open|launch|start|run|bring up|fire up) (?:up )?(?:the |my )?([\w .+&'#-]{2,40}?)(?: app| application| program| website| site| page)?$")
 HELLO = P(r"(good (morning|afternoon|evening)|hello|hi|hey|hello there)?", r"are you (there|awake|listening|online)")
@@ -103,8 +209,41 @@ def chess_hints(t: str) -> tuple[str, str]:
 class Quick:
     """answer(text) returns a spoken reply, "" when nothing needs saying, or None when the AI should take over."""
 
-    def __init__(self, pc, apps, volume, config, reset):
-        self.pc, self.apps, self.volume, self.config, self.reset = pc, apps, volume, config, reset
+    def __init__(self, pc, apps, volume, config, reset, reminders=None, last=lambda: "", jobs=None):
+        self.pc, self.apps, self.volume, self.config, self.reset, self.reminders, self.last, self.jobs = pc, apps, volume, config, reset, reminders, last, jobs
+
+    def _timers(self, t: str) -> str | None:
+        r = self.reminders
+        for p in TIMER:
+            m = p.match(t)
+            n = minutes(m.group(1)) if m else None
+            if n:
+                r.add(f"your timer for {lasting(n)} is up", n)
+                return f"{lasting(n).capitalize()}, starting now."
+        for p in REMIND:
+            m = p.match(t)
+            n = minutes(m["t"]) if m else None
+            if n:
+                what = re.sub(r"\bmyself\b", "yourself", re.sub(r"\bi'm\b", "you're", re.sub(r"\bi am\b", "you are", re.sub(r"\bi\b", "you", re.sub(r"\bmy\b", "your", re.sub(r"^(to|that) ", "", m["x"]))))))
+                r.add(what, n)
+                return f"I'll remind you in {lasting(n)}{self._sir()}."
+        m = SNOOZE.match(t)
+        if m and r.last:
+            n = minutes(m.group(1)) if m.group(1) else 10
+            if n:
+                r.add(r.last, n)
+                return f"Again in {lasting(n)}."
+        if LEFT.match(t):
+            left = sorted(i[0] for i in r.items if i[1].startswith("your timer"))
+            return f"{lasting((left[0] - time.time()) / 60).capitalize()}." if left else "There's no timer running."
+        if re.match(r"^(cancel|stop|delete|clear) (the|my) (timer|countdown)$", t):
+            running = [i for i in r.items if i[1].startswith("your timer")]
+            if len(running) > 1:
+                return None
+            if running:
+                r.cancel(0, running[0][1])
+            return "Timer cancelled." if running else "There's no timer running."
+        return None
 
     def _sir(self, p: float = 0.35) -> str:
         a = self.config["user.address"].strip()
@@ -127,8 +266,29 @@ class Quick:
         if RESET.match(t):
             self.reset()
             return random.choice(("A clean slate, then.", "Very well. Starting afresh.", "Forgotten."))
+        if REPEAT.match(t):
+            return self.last() or None
+        sum_ = calculate(t)
+        if sum_:
+            return f"{sum_[0].upper()}{sum_[1:]}."
+        if self.reminders is not None:
+            reply = self._timers(t)
+            if reply:
+                return reply
+        if JOB_STOP.match(t) and self.jobs is not None:
+            return "The job is stopped. What it had already changed stays." if self.jobs.stop() else "No job is running."
+        if BATTERY.match(t):
+            b = self.pc.battery()
+            return f"{b[0]} percent{', charging' if b[1] else ''}." if b else "This PC has no battery."
         if not self.config["actions.enabled"]:
             return None
+        m = SCROLL.match(t)
+        if m:
+            self.pc.scroll((1 if m.group(1) == "up" else -1) * {" a bit": 3, " a little": 3, " a lot": 20}.get(m.group(2), 7))
+            return ""
+        if DESKTOP.match(t):
+            self.pc.press("win+d")
+            return ""
         m = VOL_SET.match(t)
         if m:
             n = number(m.group(1) or m.group(2))

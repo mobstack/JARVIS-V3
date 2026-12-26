@@ -10,4 +10,5 @@ DATA = Path(os.environ.get("JARVIS_DATA") or HOME / "data")
 MODELS = HOME / "models"
 ENGINES = HOME / "engines"
 VAULT = HOME.parent / "JARVIS Memory"                         # the Obsidian vault; outside HOME so that it is never uploaded with the code
+PROJECTS = Path.home() / "projects"                             # where jobs start something new
 ASSETS = APP / "jarvis" / "assets"
