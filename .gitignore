@@ -1,3 +1,5 @@
+# This repository is public. Only program code belongs in it.
+
 # Downloaded by "Install JARVIS.bat"
 /runtime/
 /runtime.new/
@@ -8,6 +10,44 @@
 
 # Private: settings, log, reminders, what JARVIS remembers
 /data/
+settings.json
+reminders.json
+memory.txt
+check.txt
+*.log
+*.log.*
+
+# Private: your notes, should the vault ever be moved in here
+JARVIS Memory/
+.obsidian/
+Private/
+
+# Private: keys and passwords
+.env
+.env.*
+*.key
+*.pem
+*.pfx
+*.p12
+*.kdbx
+credentials*.json
+secrets*
+
+# Backups, recordings and packages
+*.zip
+*.7z
+*.bak
+*.wav
+*.mp3
+*.mcpb
+
+# Personal settings of tools
+.claude/settings.local.json
+CLAUDE.local.md
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
 
 __pycache__/
 *.pyc
