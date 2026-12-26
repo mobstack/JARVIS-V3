@@ -139,6 +139,7 @@ class Brain:
                     said.append(ev.text)
                     on_text(ev.text)
                 elif isinstance(ev, Status):
+                    turn.searched = True                             # so far only a web search reports itself this way
                     on_status(ev.text)
                 elif isinstance(ev, Call):
                     calls.append(ev)

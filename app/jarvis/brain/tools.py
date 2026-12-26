@@ -53,14 +53,20 @@ SPECS = [
     _spec("pc_status", "CPU, memory, battery, disks and the programs using most memory."),
     _spec("reminder", "Set, list or cancel a spoken reminder or timer.", ["action"], action=E("set", "list", "cancel"), text=S("What to remind them of"),
           in_minutes={"type": "number"}, at=S("Clock time HH:MM, 24-hour, instead of in_minutes"), number={"type": "integer", "description": "For cancel"}),
-    _spec("remember", "Store or remove a lasting fact because the user asked you to remember or forget it.", ["action", "fact"], action=E("add", "remove"), fact=S("One short sentence")),
+    _spec("recall", "Search and read the user's own notes: people, projects, plans, decisions, past days. Returns the best matching notes.",
+          query=S("Words to look for; a day as YYYY-MM-DD"), note=S("Instead: the exact title of one note to read in full"),
+          days={"type": "integer", "description": "Instead, or to narrow the query: only the daily notes of the last so many days"}),
+    _spec("remember", "Save one lasting fact in the user's notes, or remove one.", ["action", "fact"], action=E("add", "remove"),
+          fact=S("One short sentence that makes sense on its own, with real dates. To remove: the words of the fact."),
+          where={**E("facts", "person", "project", "today"), "description": "facts: short and useful in any conversation. person or project: about one of them, give title. today: something that happened today."},
+          title=S("Name of the person or project")),
     _spec("power", "Lock, sleep, restart, shut down or sign out.", ["action"], action=E("lock", "sleep", "restart", "shutdown", "sign_out")),
 ]
 
 CALM_KEYS = {"ctrl+c", "ctrl+v", "ctrl+x", "ctrl+z", "ctrl+y", "ctrl+a", "ctrl+s", "ctrl+f", "ctrl+t", "ctrl+tab", "ctrl+shift+tab", "ctrl+shift+t", "ctrl+plus", "ctrl+=", "ctrl+-", "ctrl+0",
              "ctrl+home", "ctrl+end", "alt+left", "alt+right", "alt+tab", "space", "esc", "escape", "left", "right", "up", "down", "home", "end", "pageup", "pagedown", "tab", "f5", "f11",
              "win+d", "win+left", "win+right", "win+up", "win+down", "win+shift+s", "m", "k", "j", "l", "f", "ctrl+w"}
-OUTSIDE = {"look_at_screen", "read_screen_text", "clipboard", "files", "run_powershell"}
+OUTSIDE = {"look_at_screen", "read_screen_text", "clipboard", "files", "run_powershell", "recall"}
 
 
 class Declined(Exception):
@@ -72,6 +78,7 @@ class Toolbox:
         """pc: win.actions   eyes: Eyes   ask(question, detail, strict) -> bool   status(text): short note on the overlay"""
         self.pc, self.eyes, self.helper, self.memory, self.reminders, self.ask, self.config, self.status, self.chess = pc, eyes, helper, memory, reminders, ask, config, status, chess
         self.apps = None
+        self.saved = lambda where, text, gone: None                 # told about every change to the notes, so that none goes unseen
 
     def specs(self) -> list:
         c = self.config
@@ -82,6 +89,8 @@ class Toolbox:
             off.add("look_at_screen")
         if not c["actions.enabled"]:
             off |= {"open_app", "open_website", "window", "media", "type_text", "press_keys", "clipboard", "change_file", "run_powershell", "power", "files"}
+        if not hasattr(self.memory, "recall"):
+            off.add("recall")
         return [s for s in SPECS if s["name"] not in off]
 
     def run(self, call: Call, turn) -> dict:
@@ -231,13 +240,37 @@ class Toolbox:
             return self.reminders.cancel(int(number or 0), text)
         return self.reminders.add(text or "your reminder", in_minutes, at)
 
-    def do_remember(self, turn, action, fact):
+    def do_recall(self, turn, query="", note="", days=0):
+        self.status("Looking in your notes")
+        return self.memory.recall(query, note, days)
+
+    def do_remember(self, turn, action, fact, where="facts", title=""):
+        outside = turn.outside or getattr(turn, "searched", False)
+        notes = self.memory if hasattr(self.memory, "recall") else None
         if action == "remove":
-            return "Forgotten." if self.memory.remove(fact) else "I had nothing stored about that."
-        if turn.outside:
+            if notes is None:
+                return "Forgotten." if self.memory.remove(fact) else "I had nothing stored about that."
+            hits = notes.find(fact)
+            if not hits:
+                return "There is nothing in the notes about that."
+            if len(hits) > 1:
+                return "Nothing removed yet. Ask which one they mean:\n" + "\n".join(f"- {h.text} (in {notes.label(h.path)})" for h in hits[:6])
+            h = hits[0]
+            if outside or not h.own:                                  # a line you wrote yourself is only removed with your consent
+                self._need("Shall I remove this from your notes?", f"{h.text}\nin {notes.label(h.path)}")
+            notes.delete(h)
+            self.saved(notes.label(h.path), h.text, True)
+            return f"Removed from {notes.label(h.path)}: {h.text}"
+        if outside and not turn.said_all(fact):
             self._need("Shall I remember this?", fact)
-        self.memory.add(fact)
-        return "Stored."
+        if notes is None:
+            self.memory.add(fact)
+            return "Stored."
+        place, new = notes.add(fact, where or "facts", title)
+        if not new:
+            return f"That was already in {place}."
+        self.saved(place, fact, False)
+        return f"Saved in {place}. Mention it in a few words."
 
     def do_power(self, turn, action):
         if action != "lock":

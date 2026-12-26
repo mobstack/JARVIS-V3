@@ -70,6 +70,21 @@ Engine help during a live game against another person breaks the rules of Chess.
 
 ---
 
+## His memory
+
+He keeps notes in an Obsidian vault: the folder `JARVIS Memory`, next to `v3`. Obsidian does not have to be open.
+
+- **Just talk.** Tell him something worth keeping and he notes it, says so, and shows where. *Remember that Eva's birthday is on 3 March. ·
+  What did I decide about the robot? · What did I do yesterday? · Forget that.*
+- **Where it goes:** *Facts* for short things that always matter, *People* and *Projects* with one note each, *Daily* for what happened.
+- **You can edit anything.** He only adds and removes single lines, and asks before removing one you wrote yourself.
+- He refuses to note passwords, keys, card and account numbers.
+- To have him write only when you ask: Settings → General → *Take notes on his own*. The *Memory* button there opens the vault.
+
+If the folder is missing, he falls back to a simple list in `data\memory.txt`.
+
+---
+
 ## What leaves this PC
 
 | | |
@@ -78,7 +93,8 @@ Engine help during a live game against another person breaks the rules of Chess.
 | What you said, as text | Goes to the AI service you chose, with the time and, while screen vision is on, the title of the window in front. |
 | Screen pictures | Only when you ask about the screen, one at a time. He asks before the first one and says who receives it. Not saved. |
 | Chess positions | The picture never leaves. The AI receives the moves as text. |
-| Conversation | Kept in memory only and gone when you exit. Facts you ask him to remember are in `data\memory.txt`. |
+| Conversation | Kept in memory only and gone when you exit. What he should keep goes into your notes, see the next row. |
+| Your notes | They stay in the `JARVIS Memory` folder next to `v3`. The lines in *Facts* and the titles of your people and project notes go to the AI service with every question; other notes only when he looks something up. Notes in a folder called `Private` are never read. |
 | Log | `data\jarvis.log` has timings and errors, never what was said or seen. |
 
 Switch off the microphone, screen vision or voice from the tray menu. **Settings → Screen → Never: text only** means

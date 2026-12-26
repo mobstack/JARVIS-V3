@@ -1,0 +1,59 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+JARVIS is a push-to-talk voice assistant living in the Windows tray (hold F5, speak, let go). It is Python 3.13 calling Windows directly through `ctypes`: no UI framework, no keyboard hook, no polling. There is no build step, linter or package manifest.
+
+## Commands
+
+Always use the private interpreter in `runtime\`, not a system Python. Run from the repository root:
+
+```
+runtime\python.exe tests\run.py                                   all tests (no sound, screen or internet needed)
+runtime\python.exe tests\test_vault.py                            one file
+runtime\python.exe tests\test_vault.py Notes.test_name            one class or test
+runtime\python.exe -m jarvis --debug                              run it (only one instance; a second start just points at the first)
+runtime\python.exe -m jarvis --check --silent                     self-test of the real parts on this PC; without --silent it uses sound and microphone
+runtime\python.exe setup\install.py --no-launch                   download or repair runtime packages, models, engines
+```
+
+- `python -m unittest tests.test_x` does not work: `runtime\python313._pth` fixes `sys.path` (it adds `app\`) and makes Python ignore `PYTHONPATH`. A new test file needs the `sys.path` line and the `unittest.main()` ending that the others have.
+- `ConnectionAbortedError` tracebacks from `mock_ai.py` during the tests are expected (interruption tests); look at the final `OK`.
+- `runtime\`, `models\`, `engines\` and `data\` are git-ignored. The first three come from `setup\components.json`, which pins every download by SHA-256; a new dependency goes there, not into pip.
+- `JARVIS_HOME` and `JARVIS_DATA` redirect the folders in `paths.py`, for example to run without touching the real settings.
+- The log is `data\jarvis.log`.
+
+## Architecture
+
+**Two processes.** The resident process (`jarvis`) must stay tiny (about 5 MB idle). Everything heavy (NumPy, sherpa-onnx, OCR, chess) runs in the helper (`jarvis.worker`), which starts when the talk key goes down and is ended after idle minutes to give its memory back. Never import those libraries in the resident process. `worker/client.py` and `worker/__main__.py` are the two ends of a pipe protocol: 4-byte length, JSON header, then `header["n"]` raw bytes.
+
+**Threads in the resident process** (`app.py`). The main thread owns the message loop, overlay, tray, windows and timers, and must never block. Other threads touch the UI only through `host.call(...)`, or `Jarvis._ui(turn, ...)`, which also drops the update if the turn was cancelled. Each request gets a conversation thread.
+
+**A request** is a `Turn`, carried from key release to the end of the answer:
+1. `_release` → `_converse`: the helper transcribes → `handle`.
+2. `brain/quick.py` answers simple commands locally, without the AI.
+3. Otherwise `app.py` may attach a screenshot or chess analysis up front, then `Brain.ask` streams the reply and runs tools in a loop.
+4. `Chunker` (`brain/speakable.py`) cuts the stream into sentences; `Speaker` has the helper voice them and plays them in order.
+
+Pressing the key again interrupts at once: it cancels the turn, aborts the HTTP connection and stops the voice. Long work must therefore check `turn.cancelled`, and `Brain` must leave a valid message history behind after an interruption or error.
+
+**Provider-neutral messages.** `Brain.messages` uses its own format (`role` user/assistant/tool, `parts` of `{"t": "text"|"image"}`, `calls`, `raw`). The adapters in `brain/providers/` translate to each API and yield `Text`, `Status`, `Call`, `Done`. An OpenAI-compatible service needs only a `PRESETS` entry, with differences expressed as `quirks`. `tests/mock_ai.py` enforces the rules of both APIs.
+
+**Tools and permission** (`brain/tools.py`). A tool is a `SPECS` entry plus a `do_<name>(self, turn, ...)` method on `Toolbox`; `specs()` hides tools that settings switch off. There are three levels: free, ask (click or spoken yes) and strict (click only), requested through `_need(question, detail, strict)`.
+
+`turn.outside` is the prompt-injection defence: it becomes True once text from the screen, web, files, clipboard or notes has been read, and from then on free actions must ask unless the user named the thing themselves (`turn.said`, `turn.said_all`). A tool that returns outside text belongs in `OUTSIDE`; a tool that acts must consider `turn.outside`. These gates are tested in `tests/test_safety.py`.
+
+**Memory** (`brain/vault.py`). Long-term memory is an Obsidian vault in `..\JARVIS Memory`, outside the repository so it is never uploaded. `open_memory` falls back to the simple `Memory` class (`data\memory.txt`) when the folder is missing; code tells them apart by `hasattr(memory, "recall")`. The vault only adds and removes single lines and must leave everything else byte-for-byte intact, never reads a `Private` folder, and refuses secrets. Facts and note titles go into every system prompt (`persona.build`); other notes only through the `recall` tool.
+
+**Settings** (`config.py`). Every key must be in `DEFAULTS`; unknown keys raise, and only values that differ from the default are saved. In `config.set(voice__speed=1.1)` a double underscore stands for a dot.
+
+## Promises to keep
+
+The README makes these to the user, so a change that affects them must keep them true or update the README:
+
+- Screenshots are taken only in `eyes.py`, which holds the consent rules. Chess pictures never leave the PC.
+- The log never contains what was said or seen, only events and timings.
+- API keys live in Windows Credential Manager (`keys.py`), never in a file.
+- Files are never overwritten, and deleting means the Recycle Bin.
+
+Errors that reach the user are phrased to be spoken aloud (`BrainError`, `ActionError`, `HelperError`).

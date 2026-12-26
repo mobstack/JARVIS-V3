@@ -161,6 +161,27 @@ def run() -> int:
         r(False if not outs else None, "Speakers", str(e))
     helper.stop()
 
+    # notes: a real round trip, in a folder of its own that is removed again
+    from .brain.vault import Vault, open_memory
+    try:
+        import shutil, tempfile                                        # noqa: E401
+        trial = tempfile.mkdtemp(prefix="jarvis-notes-")
+        try:
+            v = Vault(paths.Path(trial))
+            v.add("Žofia likes climbing", "person", "Žofia")
+            found = "climbing" in v.recall("what does Zofia like")
+            v.delete(v.find("Zofia climbing")[0])
+            works = found and "climbing" not in v.recall(note="Žofia")
+        finally:
+            shutil.rmtree(trial, ignore_errors=True)
+        m = open_memory(c["memory.vault"], paths.VAULT, paths.DATA / "memory.txt")
+        if isinstance(m, Vault):
+            r(works and os.access(m.root, os.W_OK), "Notes", f"{len(m._files())} notes and {len(m.all())} facts in {m.root}")
+        else:
+            r(None if works else False, "Notes", f"no Obsidian vault at {paths.VAULT}; facts go to memory.txt")
+    except (OSError, ValueError, IndexError) as e:
+        r(False, "Notes", str(e))
+
     # AI
     from .brain import persona
     from .brain.brain import friendly, rehearse, sample_picture

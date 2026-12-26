@@ -21,7 +21,8 @@ from .brain.brain import Brain, BrainError, Interrupted, friendly
 from .brain.providers import PRESETS, create
 from .brain.quick import Quick, chess_hints, wants_chess, wants_screen, which_monitor, yes_or_no
 from .brain.speakable import Chunker, speakable
-from .brain.tools import Memory, Toolbox
+from .brain.tools import Toolbox
+from .brain.vault import Vault, open_memory
 from .config import Config
 from .eyes import Eyes
 from .log import log
@@ -184,12 +185,12 @@ class Jarvis:
         self.hint = BoardHint(self.host)
         self.helper = Helper(paths.MODELS, self.config["helper.idle_minutes"] * 60)
         self.speaker = Speaker(self)
-        self.memory = Memory(paths.DATA / "memory.txt")
+        self.memory = open_memory(self.config["memory.vault"], paths.VAULT, paths.DATA / "memory.txt")
         self.apps = actions.Apps(paths.DATA / "apps.json")
         self.eyes = Eyes(self)
         self.reminders = Reminders(paths.DATA / "reminders.json", self.host, self.announce)
         self.toolbox = Toolbox(actions, self.eyes, self.helper, self.memory, self.reminders, self.ask, self.config, self.status, self._chess_tool)
-        self.toolbox.apps = self.apps
+        self.toolbox.apps, self.toolbox.saved = self.apps, self._noted
         self.quick = Quick(actions, self.apps, audio.system_volume, self.config, self._forget)
         self.ptt = PushToTalk(self.host, self._press, self._release, self._tap)
         self.tray = Tray(self.host, self._menu, self.open_settings)
@@ -254,7 +255,8 @@ class Jarvis:
             return
         search = c["ai.web_search"] and p.kind == "anthropic"
         self.brain = Brain(provider, self.company or "the local model",
-                           lambda: persona.build(c["user.name"], c["user.address"], search, self.memory.all()), self.toolbox)
+                           lambda: persona.build(c["user.name"], c["user.address"], search, self.memory.all(),
+                                                 self.memory.titles() if isinstance(self.memory, Vault) else None, c["memory.auto"]), self.toolbox)
         self.brain.messages = old
 
     def rebind(self, announce: bool = False) -> dict:
@@ -629,6 +631,15 @@ class Jarvis:
 
     def status(self, text: str) -> None:
         self.host.call(self.overlay.set_status, text)
+
+    def _noted(self, where: str, text: str, gone: bool) -> None:
+        """Every change to the notes shows on screen and in the conversation window, whatever the AI says about it."""
+        said = f"{'Removed from' if gone else 'Noted in'} {where}"
+        self._record(said, text)
+
+        def show():
+            (self.overlay.set_status if self.overlay.state == "speaking" else self.overlay.remark)(said)
+        self.host.call(show)
 
     def _sound_started(self):
         t0, self.speaker.started_at = self.speaker.started_at, 0.0

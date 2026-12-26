@@ -9,4 +9,5 @@ HOME = Path(os.environ.get("JARVIS_HOME") or APP.parent)      # the folder that 
 DATA = Path(os.environ.get("JARVIS_DATA") or HOME / "data")
 MODELS = HOME / "models"
 ENGINES = HOME / "engines"
+VAULT = HOME.parent / "JARVIS Memory"                         # the Obsidian vault; outside HOME so that it is never uploaded with the code
 ASSETS = APP / "jarvis" / "assets"

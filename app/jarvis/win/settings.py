@@ -128,6 +128,7 @@ class SettingsWindow:
             ]
         return [
             Row("toggle", "Computer actions", "Open programs, control sound, type, manage files. Anything risky always asks first.", "actions.enabled"),
+            Row("toggle", "Take notes on his own", "Saves useful things you tell him in your Obsidian vault and says so. Off: only when you ask.", "memory.auto"),
             Row("toggle", "Start with Windows", "Starts quietly in the tray when you sign in.", "", get=actions.starts_with_windows, set=self.app.toggle_autostart),
             Row("slider", "Free speech memory after", "Hearing and voice are unloaded once JARVIS has been idle this long.", "helper.idle_minutes", lo=1, hi=30, show=lambda v: f"{v:.0f} min", whole=True),
             Row("buttons", "", "", buttons=[("Conversation", self.app.open_transcript, False), ("Memory", self._memory, False), ("Log folder", lambda: actions.shell_open(str(paths.DATA)), False), ("Test this PC", self._check, False)]),
@@ -478,9 +479,17 @@ class SettingsWindow:
         threading.Thread(target=work, name="voice-test", daemon=True).start()
 
     def _memory(self):
-        if not self.app.memory.path.exists():
-            self.app.memory._save([])
-        actions.shell_open(str(self.app.memory.path))
+        m = self.app.memory
+        if hasattr(m, "recall"):
+            from urllib.parse import quote
+            try:
+                actions.shell_open("obsidian://open?path=" + quote(str(m.root / "Home.md" if (m.root / "Home.md").exists() else m.root), safe=""))
+            except actions.ActionError:                                 # Obsidian is not installed
+                actions.shell_open(str(m.root))
+            return
+        if not m.path.exists():
+            m._save([])
+        actions.shell_open(str(m.path))
 
     def _check(self):
         exe = paths.HOME / "runtime" / "python.exe"
