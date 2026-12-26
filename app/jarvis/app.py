@@ -17,7 +17,7 @@ import time
 
 from . import keys, paths
 from .brain import persona
-from .brain.hands import points_at_window
+from .brain.hands import ordered, points_at_window
 from .brain.brain import Brain, BrainError, Interrupted, friendly
 from .brain.providers import PRESETS, Call, create
 from .brain.quick import Quick, chess_hints, wants_chess, wants_screen, which_monitor, yes_or_no
@@ -36,7 +36,7 @@ from .win.host import Host
 from .win.hotkey import PushToTalk, pretty
 from .win.overlay import Overlay
 from .win.tray import Tray
-from .worker.client import Helper, HelperError
+from .worker.client import TIGHT, Helper, HelperError
 
 
 class Turn:
@@ -210,6 +210,7 @@ class Jarvis:
         self._ignored_press = False
         self._pointed_at_privacy = -1e9
         self._housekeeping = None
+        self._slimmed = False
 
     # ================================================================ life cycle
     def run(self) -> None:
@@ -227,8 +228,8 @@ class Jarvis:
         if api.FindWindowW("JarvisCore", None):                         # version 2 takes F5 away from every other program
             self.host.after(300, lambda: self.overlay.notice(f"Your earlier JARVIS is still running and keeps {key} to itself. Please exit it: right-click its tray icon.", 15))
         log.info("ready (overlay hidden from screenshots by %s)", "Windows" if self.overlay.hidden_from_capture else "stepping aside")
-        if not self.at_startup:                                         # you have just started him, so you probably want to talk
-            self.host.after(1200, lambda: threading.Thread(target=self._get_ready, name="get-ready", daemon=True).start())
+        if not self.at_startup or actions.memory_in_use() < TIGHT:      # ready before the first question; after signing in, Windows goes first
+            self.host.after(30_000 if self.at_startup else 1200, lambda: threading.Thread(target=self._get_ready, name="get-ready", daemon=True).start())
         self.host.after(4000, self._slim)
         self.host.run()
 
@@ -297,9 +298,14 @@ class Jarvis:
             log.info("resting: %.0f MB in memory, %.0f MB reserved, %.2f s of processor time in %.0f s", used / 2**20, reserved / 2**20, time.process_time(), time.monotonic() - self._born)
 
     def _keep_house(self) -> None:
-        """Runs once a minute, but only while the helper process is alive."""
+        """Runs twice a minute, but only while the helper process or the browser is alive."""
+        if self.helper.idle and not self._slimmed:
+            self._slimmed = True
+            self._slim()
+        elif not self.helper.idle:
+            self._slimmed = False
         browser_rests = self.browser.rest_if_idle(self.config["helper.idle_minutes"] * 60)
-        if self.helper.rest_if_idle() and browser_rests:
+        if self.helper.rest_if_idle(actions.memory_in_use()) and browser_rests:
             self.host.cancel(self._housekeeping)
             self._housekeeping = None
             self._slim()
@@ -467,7 +473,7 @@ class Jarvis:
                     parts[1:1] = self._try_look(turn)
             elif self.config["vision.enabled"] and self.config["vision.consent"] != "text" and wants_screen(text):
                 parts[1:1] = self._try_look(turn)
-            elif points_at_window(text) and any(s["name"] == "control" for s in self.toolbox.specs()):
+            elif points_at_window(text) and ordered(text) and any(s["name"] == "control" for s in self.toolbox.specs()):
                 parts[1:1] = self._try_window(turn)
             if turn.cancelled:
                 return
@@ -640,6 +646,10 @@ class Jarvis:
             q.settle(a)
         elif q.answer is None:
             self.host.call(self._show_question)
+            if a is True and self.config["voice.enabled"]:                # a yes that seems to be ignored is maddening
+                self.speaker.begin()
+                self.speaker.say("I understood, but this one needs a click on Allow.")
+                self.speaker.close()
 
     # ================================================================ screen side of things (main thread)
     def _ui(self, turn: Turn, fn, *args) -> None:

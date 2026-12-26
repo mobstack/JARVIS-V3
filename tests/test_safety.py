@@ -186,5 +186,28 @@ class Settings(unittest.TestCase):
         self.assertFalse(m.remove("submarine"))
 
 
+class Commands(unittest.TestCase):
+    """Real PowerShell, harmless commands."""
+
+    def test_an_opened_program_does_not_hold_him_up(self):
+        import time
+        from jarvis.win.actions import run_powershell
+        s = time.monotonic()
+        out = run_powershell("Write-Output 'žaba'; cmd /c 'start /b ping -n 25 127.0.0.1'; [Console]::Error.WriteLine('oops')")
+        self.assertLess(time.monotonic() - s, 18)
+        self.assertIn("žaba", out)
+        self.assertIn("oops", out)
+
+    def test_interrupting_and_waiting_too_long(self):
+        import time
+        from jarvis.win.actions import ActionError, run_powershell
+        s = time.monotonic()
+        with self.assertRaisesRegex(ActionError, "interrupted"):
+            run_powershell("Start-Sleep 25", cancelled=lambda: time.monotonic() - s > 0.5)
+        with self.assertRaisesRegex(ActionError, "still running"):
+            run_powershell("Start-Sleep 25", timeout=1)
+        self.assertLess(time.monotonic() - s, 10)
+
+
 if __name__ == "__main__":
     unittest.main()

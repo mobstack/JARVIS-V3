@@ -132,7 +132,7 @@ class SettingsWindow:
             Row("text", "Your town", "For the weather.", "user.town", cue="e.g. Prague", width=230),
             Row("toggle", "Take notes on his own", "Saves useful things you tell him in your Obsidian vault and says so. Off: only when you ask.", "memory.auto"),
             Row("toggle", "Start with Windows", "Starts quietly in the tray when you sign in.", "", get=actions.starts_with_windows, set=self.app.toggle_autostart),
-            Row("slider", "Free speech memory after", "Hearing and voice are unloaded once JARVIS has been idle this long.", "helper.idle_minutes", lo=1, hi=30, show=lambda v: f"{v:.0f} min", whole=True),
+            Row("slider", "Free speech memory after", "Once JARVIS has been idle this long, hearing and voice are unloaded, but only if the PC is short of memory.", "helper.idle_minutes", lo=1, hi=30, show=lambda v: f"{v:.0f} min", whole=True),
             Row("buttons", "", "", buttons=[("Conversation", self.app.open_transcript, False), ("Memory", self._memory, False), ("Log folder", lambda: actions.shell_open(str(paths.DATA)), False), ("Test this PC", self._check, False)]),
         ]
 

@@ -136,9 +136,9 @@ class Hands(unittest.TestCase):
 
     def test_when_the_window_is_read_in_advance(self):
         from jarvis.brain.hands import points_at_window
-        for s in ("Click save", "Jarvis, type hello in the box", "Could you scroll down and click next?", "Turn on dark mode"):
+        for s in ("Click save", "Jarvis, type hello in the box", "Could you scroll down and click next?", "Turn on dark mode", "Check the second box"):
             self.assertTrue(points_at_window(s), s)
-        for s in ("How do I click this?", "What's the weather?", "Open Chrome", "Remind me to call Eva"):
+        for s in ("How do I click this?", "What's the weather?", "Open Chrome", "Remind me to call Eva", "Make me a small snake game in Python and check that it runs", "Install that repo and check the result"):
             self.assertFalse(points_at_window(s), s)
 
     def test_without_an_order_he_asks_once(self):

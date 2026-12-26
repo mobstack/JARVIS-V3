@@ -165,7 +165,7 @@ page cannot make him do things.
 | "I couldn't hear anything" | Settings → Talking → Which microphone. |
 | Captions but no voice | Windows sound is muted, or the wrong output is selected. |
 | He misunderstands me | He understands English only. |
-| Slow first answer | Hearing and voice are loaded after a rest. Raise *Free speech memory after* in Settings → General. |
+| Slow first answer | Right after the start, or when the PC was short of memory, hearing and voice have to be loaded again. Closing programs you do not need helps. |
 | The key is rejected | Paste it again, without spaces. For Claude and OpenAI, check that the account has credit. |
 | Antivirus stops him | Global hotkeys and screenshots can look suspicious. Allow this folder only if you installed it from here yourself. |
 
@@ -173,18 +173,19 @@ page cannot make him do things.
 
 ## How it is built
 
-Python with direct Windows calls: no Electron, no browser, no UI framework, no keyboard hook, nothing that polls.
+Python with direct Windows calls: no Electron, no browser, no UI framework, no keyboard hook, nothing that polls for keys.
 
 - **Resident process**: tray icon, F5, overlay, conversation. Asleep until you press the key.
 - **Helper process** (`jarvis.worker`): hearing, voice, text recognition, chess. Starts when F5 goes down, so it loads
-  while you speak. Ends after four idle minutes, which gives all its memory back.
+  while you speak. Then it stays ready. After four idle minutes it goes to sleep if the PC's memory is over 78 percent full, so that other programs can
+  use the space, and ends if it is over 88 percent full.
 
 Measured on your PC (MacBook Pro, Core i5-5287U, Windows 10):
 
 | | |
 |---|---|
-| Idle | 4 to 5 MB in memory (30 MB reserved), no processor time |
-| While you talk | about 420 MB more, given back after four idle minutes |
+| Idle | 4 to 5 MB in memory (30 MB reserved), practically no processor time |
+| Hearing and voice | about 350 MB more while ready, given back when the PC runs short |
 | F5 down until the microphone is open | 0.15 s |
 | Understanding a short sentence | 0.1 to 0.2 s |
 | F5 up until the first spoken word, answered on the PC | 0.7 s (an AI answer adds the time the service needs) |

@@ -66,7 +66,7 @@ SPECS = [
           query=S("For find: words in the file name"), path=S("Folder or file; may start with desktop, documents or downloads")),
     _spec("change_file", "Create, append to, copy, move, rename or delete a file or folder. Deleting means the Recycle Bin.", ["action", "path"],
           action=E("create", "append", "create_folder", "copy", "move", "delete"), path=S("What to change"), to=S("Destination for copy, move or rename"), content=S("Text for create or append")),
-    _spec("run_powershell", "Run one PowerShell command when no other tool fits. The user always sees it and must allow it.", ["command", "purpose"],
+    _spec("run_powershell", "Run one PowerShell command when no other tool fits. The user always sees it and must allow it. Open a program, script or game with Start-Process, so that the command does not wait for it to be closed.", ["command", "purpose"],
           command=S("The command"), purpose=S("What it does, in one plain sentence")),
     _spec("pc_status", "CPU, memory, battery, disks and the programs using most memory."),
     _spec("reminder", "Set, list or cancel a spoken reminder or timer.", ["action"], action=E("set", "list", "cancel"), text=S("What to remind them of"),
@@ -351,7 +351,7 @@ class Toolbox:
         strict = bool(self.pc.DANGEROUS.search(command)) or len(command) > 900
         self._need((purpose.strip().rstrip(".") or "Run a command") + ". Shall I run this?", command[:1500], strict)
         self.status("Running a command")
-        return self.pc.run_powershell(command)
+        return self.pc.run_powershell(command, cancelled=lambda: turn.cancelled)
 
     def do_pc_status(self, turn):
         return "\n".join(f"{k}: {v}" for k, v in self.pc.status().items() if v not in (None, {}))

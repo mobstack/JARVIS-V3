@@ -134,7 +134,7 @@ def run() -> int:
     except (HelperError, OSError) as e:
         r(False, "Chess", str(e))
     if helper.pid:
-        r(None, "Memory", f"speech helper {actions.memory_of(helper.pid)[0] / 2**20:.0f} MB while in use, freed after {c['helper.idle_minutes']} idle minutes; this process {actions.memory_of(os.getpid())[0] / 2**20:.0f} MB")
+        r(None, "Memory", f"speech helper {actions.memory_of(helper.pid)[0] / 2**20:.0f} MB while in use, given back after {c['helper.idle_minutes']} idle minutes if the PC is short of memory; this process {actions.memory_of(os.getpid())[0] / 2**20:.0f} MB")
 
     # sound devices
     mics = audio.devices(audio.CAPTURE)

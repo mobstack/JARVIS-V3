@@ -465,15 +465,27 @@ DANGEROUS = re.compile(
     r"|DownloadFile|Invoke-WebRequest|\biwr\b|\bcurl\b|\bwget\b|Start-BitsTransfer|\bschtasks\b|Register-ScheduledTask|-Verb\s+RunAs|\bsc(\.exe)?\s+(delete|config)", re.I | re.S)
 
 
-def run_powershell(command: str, timeout: float = 60) -> str:
+def run_powershell(command: str, timeout: float = 60, cancelled=lambda: False) -> str:
+    """Waits for the command itself, not for programs it has opened: those keep a pipe open for as long as they run, so the output goes to files."""
+    import tempfile
+    import time
     script = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $ProgressPreference='SilentlyContinue'; " + command
-    try:
-        r = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, timeout=timeout,
-                           cwd=str(HOME), creationflags=NO_WINDOW)
-    except subprocess.TimeoutExpired:
-        raise ActionError(f"The command was still running after {int(timeout)} seconds, so I stopped it.") from None
-    out = r.stdout.decode("utf-8", "replace").strip()
-    err = r.stderr.decode("utf-8", "replace").strip()
+    with tempfile.TemporaryFile() as o, tempfile.TemporaryFile() as e:
+        r = subprocess.Popen(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script], stdin=subprocess.DEVNULL, stdout=o, stderr=e, cwd=str(HOME), creationflags=NO_WINDOW)
+        end = time.monotonic() + timeout
+        while r.poll() is None:
+            if cancelled() or time.monotonic() > end:
+                r.kill()
+                r.wait()
+                raise ActionError("The command was interrupted." if cancelled() else f"The command was still running after {int(timeout)} seconds, so I stopped waiting for it. A program it opened may still be open.")
+            try:
+                r.wait(0.1)
+            except subprocess.TimeoutExpired:
+                pass
+        o.seek(0)
+        e.seek(0)
+        out = o.read().decode("utf-8", "replace").strip()
+        err = e.read().decode("utf-8", "replace").strip()
     text = (out + ("\n[errors]\n" + err if err else "")).strip() or "(no output)"
     return f"Exit code {r.returncode}.\n{text[:9000]}"
 
@@ -549,6 +561,14 @@ def battery() -> tuple[int, bool] | None:
     p = POWERSTATUS()
     api.kernel32.GetSystemPowerStatus(C.byref(p))
     return None if p.flag == 128 or p.percent == 255 else (p.percent, bool(p.flag & 8))
+
+
+def memory_in_use() -> int:
+    """Percent of the PC's memory."""
+    m = MEMORYSTATUSEX()
+    m.dwLength = C.sizeof(m)
+    api.kernel32.GlobalMemoryStatusEx(C.byref(m))
+    return m.dwMemoryLoad
 
 
 def status() -> dict:

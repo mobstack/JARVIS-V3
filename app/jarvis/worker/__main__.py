@@ -110,9 +110,9 @@ class Worker:
 
     def warm(self, h, data, t):
         if h["what"] == "ears":
-            self._ears()
+            self._ears().wake()
         elif h["what"] == "voice":
-            self._voice(h["voice"])
+            self._voice(h["voice"]).wake()
         else:
             from ..chessplay import advice                              # noqa: F401  (the import is the slow part)
             self._reader()

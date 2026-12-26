@@ -22,7 +22,7 @@ PROGRAM = re.compile(r"\.(exe|bat|cmd|ps1|msi|vbs|js|scr|reg|lnk)$", re.I)
 SEARCH = re.compile(r"\b(search|find|hladat|vyhladat|hladaj|vyhladavanie)")
 TERMINALS = {"cmd.exe", "powershell.exe", "pwsh.exe", "windowsterminal.exe", "conhost.exe", "mintty.exe", "bash.exe", "wsl.exe", "python.exe", "code.exe", "regedit.exe", "taskmgr.exe", "mmc.exe"}
 SHOWN = 90
-POINTING = re.compile(r"\b(click|press|tap|tick|untick|check|uncheck|type|fill|select|choose|scroll|switch (on|off)|turn (on|off)|enable|disable|submit|go to the (next|previous|last|first))\b", re.I)
+POINTING = re.compile(r"\b(click|press|tap|tick|untick|check (?=(the|this|that|my) [\w ]*?(box|option|item))|uncheck|type|fill|select|choose|scroll|switch (on|off)|turn (on|off)|enable|disable|submit|go to the (next|previous|last|first))(\b|(?<=check ))", re.I)
 
 
 def ordered(heard: str) -> bool:

@@ -21,6 +21,12 @@ class Ears:
             joiner=str(folder / "joiner.int8.onnx"), tokens=str(folder / "tokens.txt"),
             num_threads=THREADS, model_type="nemo_transducer")
 
+    def wake(self) -> None:
+        """A fraction of a second of silence through the whole model, so that all of it is in memory when your words arrive."""
+        s = self._rec.create_stream()
+        s.accept_waveform(16000, np.zeros(8000, np.float32))
+        self._rec.decode_stream(s)
+
     def transcribe(self, pcm: bytes, rate: int) -> str:
         x = np.frombuffer(pcm[: len(pcm) & ~1], np.int16).astype(np.float32) / 32768
         x = trim(x, rate)
@@ -108,6 +114,9 @@ class Voice:
             self.sid, self.pace, self.pitch = 0, 1.06, 0.965         # a touch deeper than the original recording
         self._tts = so.OfflineTts(so.OfflineTtsConfig(model=model, max_num_sentences=1))
         self.rate = self._tts.sample_rate
+
+    def wake(self) -> None:
+        self._tts.generate("Yes.", sid=self.sid, speed=1.5)
 
     def say(self, text: str, speed: float = 1.0) -> tuple[bytes, int]:
         a = self._tts.generate(text, sid=self.sid, speed=max(0.5, min(2.0, speed * self.pace / self.pitch)))

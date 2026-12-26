@@ -1,4 +1,4 @@
-"""JARVIS's side of the helper process: starts it on demand, ends it when idle, survives it crashing."""
+"""JARVIS's side of the helper process: starts it on demand, gives its memory back when the PC needs it, survives it crashing."""
 from __future__ import annotations
 
 import itertools
@@ -12,6 +12,10 @@ import time
 from pathlib import Path
 
 from ..log import log
+
+
+TIGHT, FULL = 78, 88                                # percent of the PC's memory in use: from here the helper sleeps, from here it ends
+DROWSY = 45                                         # seconds after which Windows may have moved parts of it out of memory
 
 
 class HelperError(Exception):
@@ -72,6 +76,8 @@ class Helper:
         self._job = None
         self.last_used = time.monotonic()
         self.warmed: set[str] = set()
+        self.asleep = False
+        self._woken: dict[str, float] = {}
 
     @property
     def running(self) -> bool:
@@ -91,6 +97,8 @@ class Helper:
         if os.name == "nt":
             self._job = tie_to_parent(self._proc, self._job)
         self.warmed.clear()
+        self._woken.clear()
+        self.asleep = False
         threading.Thread(target=self._reader, args=(self._proc,), name="helper-replies", daemon=True).start()
         log.info("speech helper started (pid %s)", self._proc.pid)
 
@@ -122,6 +130,8 @@ class Helper:
         r = Reply(callback)
         with self._lock:
             self.last_used = time.monotonic()
+            if expect:
+                self.asleep = False
             if not self.running:
                 self._start()
             i = next(self._ids)
@@ -141,7 +151,10 @@ class Helper:
 
     # -- requests
     def warm(self, what: str, voice: str = "") -> None:
-        if what not in self.warmed or not self.running:
+        """Loads a part, or wakes it: a tiny trial run brings back what Windows has moved out of memory, while you are still speaking."""
+        now = time.monotonic()
+        if what not in self.warmed or not self.running or self.asleep or now - self._woken.get(what, -DROWSY) >= DROWSY:
+            self._woken[what] = now
             self.send({"op": "warm", "what": what, "voice": voice})
 
     def transcribe(self, pcm: bytes, rate: int, timeout: float = 40) -> dict:
@@ -170,15 +183,32 @@ class Helper:
         return self.send({"op": "ui", "what": "focused", "args": []}).wait(timeout).header["found"]
 
     # -- lifetime
-    def rest_if_idle(self) -> bool:
-        """Ends the helper after a quiet spell. Returns True when nothing is left running."""
+    @property
+    def idle(self) -> bool:
+        return not self._pending and time.monotonic() - self.last_used > self.idle_seconds
+
+    def rest_if_idle(self, memory_in_use: int) -> bool:
+        """After a quiet spell the helper stays ready as long as the PC has memory to spare: loading it again takes seconds. Returns True when nothing is left running."""
         if not self.running:
             return True
-        if not self._pending and time.monotonic() - self.last_used > self.idle_seconds:
-            log.info("speech helper idle: releasing its memory")
+        if self.idle and memory_in_use >= FULL:
+            log.info("speech helper idle and memory is short (%d percent in use): ending it", memory_in_use)
             self.stop()
             return True
+        if self.idle and memory_in_use >= TIGHT and not self.asleep:
+            log.info("speech helper idle and memory is getting short (%d percent in use): putting it to sleep", memory_in_use)
+            self.sleep()
         return False
+
+    def sleep(self) -> None:
+        """Lets Windows give the helper's memory to other programs. It stays loaded."""
+        import ctypes as C
+        with self._lock:
+            if self.running:
+                k = C.WinDLL("kernel32")
+                k.SetProcessWorkingSetSize.argtypes = [C.c_void_p, C.c_size_t, C.c_size_t]
+                k.SetProcessWorkingSetSize(int(self._proc._handle), C.c_size_t(-1).value, C.c_size_t(-1).value)
+                self.asleep = True
 
     def stop(self) -> None:
         with self._lock:

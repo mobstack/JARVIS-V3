@@ -25,7 +25,7 @@ runtime\python.exe setup\install.py --no-launch                   download or re
 
 ## Architecture
 
-**Two processes.** The resident process (`jarvis`) must stay tiny (about 5 MB idle). Everything heavy (NumPy, sherpa-onnx, OCR, chess) runs in the helper (`jarvis.worker`), which starts when the talk key goes down and is ended after idle minutes to give its memory back. Never import those libraries in the resident process. `worker/client.py` and `worker/__main__.py` are the two ends of a pipe protocol: 4-byte length, JSON header, then `header["n"]` raw bytes.
+**Two processes.** The resident process (`jarvis`) must stay tiny (about 5 MB idle). Everything heavy (NumPy, sherpa-onnx, OCR, chess) runs in the helper (`jarvis.worker`), which starts when the talk key goes down (or shortly after JARVIS starts). Loading it takes seconds, so when idle it stays loaded and gives memory back only under pressure (`Helper.rest_if_idle`: `TIGHT` puts it to sleep, `FULL` ends it); `warm` on key down wakes it with a tiny trial run. Never import those libraries in the resident process. `worker/client.py` and `worker/__main__.py` are the two ends of a pipe protocol: 4-byte length, JSON header, then `header["n"]` raw bytes.
 
 **Threads in the resident process** (`app.py`). The main thread owns the message loop, overlay, tray, windows and timers, and must never block. Other threads touch the UI only through `host.call(...)`, or `Jarvis._ui(turn, ...)`, which also drops the update if the turn was cancelled. Each request gets a conversation thread.
 
