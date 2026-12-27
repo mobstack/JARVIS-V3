@@ -165,6 +165,11 @@ DESKTOP = P(r"show( me)? (the|my) desktop", r"minimi[sz]e (everything|all( (the 
 UNDO = P(r"undo( (that|it|this|the last (thing|one|change|action)))?", r"(put|bring) (it|that) back", r"take (it|that) back", r"undo what you (just )?did")
 JOB_STOP = P(r"(stop|cancel|abort|end) (the|that|this|my) job")
 SCROLL = re.compile(r"^scroll (?:the page )?(up|down)(?: the page)?( a (?:bit|little)| a lot| more| further)?$")
+_A_BIT = r"( a (bit|little))?"
+BRIGHT_SET = re.compile(r"^(?:set|turn|put|change|bring|dim)?\s*(?:the |my )?(?:screen(?:'s)? |display )?(?:brightness|screen) (?:up |down )?(?:to |at )?(.+?)(?: per ?cent)?$")
+BRIGHT_UP = P(r"(turn |put )?(up )?(the |my )?(screen |display )?brightness( up)" + _A_BIT, r"(turn up|increase|raise) (the |my )?(screen |display )?brightness" + _A_BIT, r"(make )?(the |my )?(screen |display |it )?brighter" + _A_BIT, r"brighten (the|my) (screen|display)" + _A_BIT)
+BRIGHT_DOWN = P(r"(turn |put )?(the |my )?(screen |display )?brightness down" + _A_BIT, r"(turn down|decrease|lower|reduce) (the |my )?(screen |display )?brightness" + _A_BIT, r"(make )?(the |my )?(screen |display |it )?(darker|dimmer)" + _A_BIT, r"dim (the|my) (screen|display)" + _A_BIT)
+DONE = re.compile(r"^(?:(?:ok|okay|no|great|perfect|good|all right|alright)?,? ?(?:thanks|thank you|thank you very much|thanks a lot|that's all|that is all|that's it|that will be all|goodbye|good ?bye|bye|nothing|nothing else|never ?mind|stop|cancel|no)(?:,? (?:jarvis|sir|for now|that's all|thanks|thank you))?)[.!? ]*$", re.I)
 LOCK = P(r"lock( (the|my|this))?( (computer|pc|screen|laptop|workstation|machine))?")
 OPEN = re.compile(r"^(?:open|launch|start|run|bring up|fire up) (?:up )?(?:the |my )?([\w .+&'#-]{2,40}?)(?: app| application| program| website| site| page)?$")
 HELLO = P(r"(good (morning|afternoon|evening)|hello|hi|hey|hello there)?", r"are you (there|awake|listening|online)")
@@ -193,6 +198,18 @@ def wants_screen(t: str) -> bool:
     """Only clear cases: a picture is taken when the question is plainly about the screen. In doubt the AI decides, and can ask to look."""
     c = clean(t)
     return bool(SCREEN.search(t) or SCREEN_ORDER.match(c)) and not FOLLOW.search(t) and not NOT_SCREEN.match(c)
+
+
+_WRITING = r"(?:text|paragraph|sentence|word|phrase|line|passage|part|bit|message|e-?mail|code|comment|quote|note|reply)s?"
+MARKED = re.compile(r"\b(?:selected|selection|highlighted)\b", re.I)
+REWORK = re.compile(r"^(?:make|rewrite|rephrase|reword|shorten|simplify|improve|polish|correct|fix|proofread|tidy up|turn) (?:this|these)(?: " + _WRITING + r")?(?= |$|,)(?! (?:" + _THING + r"|off|on|up|down)\b)", re.I)
+ABOUT = re.compile(r"^(?:translate|summari[sz]e|explain|define|read) (?:me )?(?:this|these)(?: " + _WRITING + r")?(?= |$|,)(?! " + _THING + r"\b)", re.I)
+
+
+def about_selection(t: str) -> int:
+    """Could "this" be the text you have selected? 2: very likely, so the program may be asked to copy it. 1: only if Windows can tell at once. 0: no."""
+    c = clean(t)
+    return 2 if MARKED.search(c) or REWORK.match(c) else 1 if ABOUT.match(c) else 0
 
 
 def which_monitor(t: str) -> str:
@@ -306,6 +323,12 @@ class Quick:
             now_, _ = self.volume()
             v, _ = self.volume(now_ + (0.1 if VOL_UP.match(t) else -0.1), False)
             return f"{round(v * 100)} percent."
+        if BRIGHT_UP.match(t) or BRIGHT_DOWN.match(t):
+            return f"Brightness at {self.pc.brightness(None, 15 if BRIGHT_UP.match(t) else -15)} percent."
+        m = BRIGHT_SET.match(t)
+        n = number(m.group(1)) if m else None
+        if n is not None and 0 <= n <= 100:
+            return f"Brightness at {self.pc.brightness(round(n))} percent."
         if MUTE.match(t):
             self.volume(None, True)
             return ""

@@ -48,6 +48,7 @@ SPECS = [
           action=E("list", "focus", "minimize", "maximize", "restore", "close"), title=S("Window or program name; omit for the current window")),
     _spec("volume", "Read or change the Windows volume.", level={"type": "integer", "description": "0-100"}, change={"type": "integer", "description": "Relative, e.g. -10"},
           mute={"type": "boolean"}),
+    _spec("brightness", "Read or change the brightness of the built-in screen.", level={"type": "integer", "description": "0-100"}, change={"type": "integer", "description": "Relative, e.g. -15"}),
     _spec("media", "Control whatever is playing.", ["action"], action=E("play_pause", "next", "previous", "stop")),
     _spec("type_text", "Type text at the cursor in the user's current window.", ["text"], text=S("Exactly what to type"), press_enter={"type": "boolean"}),
     _spec("press_keys", "Press a key combination in the current window.", ["keys"], keys=S("e.g. ctrl+c, alt+left, f11, space")),
@@ -63,9 +64,12 @@ SPECS = [
           "or changing many files. JARVIS reports by himself when it is done. Not for what a single other tool can do.", ["action"], action=E("start", "continue", "status", "stop"),
           task=S("For start and continue: the whole job in the user's words, with every detail they gave, including what to run, test and report"),
           folder=S("For start: name or path of the existing project folder to work in; omit only for something new")),
+    _spec("selected_text", "Text the user has selected in the window in front. read it when they say 'this' about a text or mention the selection. replace puts your text in its place, exactly as given: "
+          "use it only when they want the text itself changed, such as 'make this polite' or 'fix the spelling'. When they want to know something about it, such as its meaning or a translation, just answer.", ["action"],
+          action=E("read", "replace"), text=S("For replace: only the new text, without comments or quotation marks")),
     _spec("clipboard", "Read or replace the clipboard text.", ["action"], action=E("read", "write"), text=S("For write")),
-    _spec("files", "Find files by name, list a folder, read a text or Word file, or open something.", ["action"], action=E("find", "list", "read", "open"),
-          query=S("For find: words in the file name"), path=S("Folder or file; may start with desktop, documents or downloads")),
+    _spec("files", "Find files by name, list a folder, read a text, PDF, Word, Excel or PowerPoint file, or open something. The title of the window in front often names the file they mean by 'this PDF': find it by that name.", ["action"], action=E("find", "list", "read", "open"),
+          query=S("For find: words in the file name"), path=S("Folder or file; may start with desktop, documents or downloads"), page={"type": "integer", "description": "For read: where to go on in a long document, as its end says"}),
     _spec("change_file", "Create, append to, copy, move, rename or delete a file or folder. Deleting means the Recycle Bin.", ["action", "path"],
           action=E("create", "append", "create_folder", "copy", "move", "delete"), path=S("What to change"), to=S("Destination for copy, move or rename"), content=S("Text for create or append")),
     _spec("run_powershell", "Run one PowerShell command when no other tool fits. The user always sees it and must allow it. Open a program, script or game with Start-Process, so that the command does not wait for it to be closed.", ["command", "purpose"],
@@ -93,7 +97,8 @@ SPECS = [
 CALM_KEYS = {"ctrl+c", "ctrl+v", "ctrl+x", "ctrl+z", "ctrl+y", "ctrl+a", "ctrl+s", "ctrl+f", "ctrl+t", "ctrl+tab", "ctrl+shift+tab", "ctrl+shift+t", "ctrl+plus", "ctrl+=", "ctrl+-", "ctrl+0",
              "ctrl+home", "ctrl+end", "alt+left", "alt+right", "alt+tab", "space", "esc", "escape", "left", "right", "up", "down", "home", "end", "pageup", "pagedown", "tab", "f5", "f11",
              "win+d", "win+left", "win+right", "win+up", "win+down", "win+shift+s", "m", "k", "j", "l", "f", "ctrl+w"}
-OUTSIDE = {"look_at_screen", "read_screen_text", "clipboard", "files", "run_powershell", "recall", "browse", "control", "calendar", "mail"}
+OUTSIDE = {"look_at_screen", "read_screen_text", "clipboard", "files", "run_powershell", "recall", "browse", "control", "calendar", "mail", "selected_text"}
+REWORDING = re.compile(r"\b(?:make|rewrite|rephrase|reword|shorten|simplify|improve|polish|correct|fix|proofread|tidy|replace|change|turn|put|format|translate|expand|edit|write)\b", re.I)
 
 
 def _from(step: str, heard: str) -> bool:
@@ -126,7 +131,7 @@ class Toolbox:
         elif c["vision.consent"] == "text":
             off.add("look_at_screen")
         if not c["actions.enabled"]:
-            off |= {"open_app", "open_website", "window", "media", "type_text", "press_keys", "clipboard", "change_file", "run_powershell", "power", "files", "control", "undo"}
+            off |= {"open_app", "open_website", "window", "media", "type_text", "press_keys", "clipboard", "change_file", "run_powershell", "power", "files", "control", "undo", "selected_text", "brightness"}
         if self.accounts is None or not self.accounts.has_calendar:
             off.add("calendar")
         if self.accounts is None or not self.accounts.has_mail:
@@ -167,7 +172,7 @@ class Toolbox:
         log.info("tool %s: %s in %d ms", call.name, "ok" if ok else "failed", (time.perf_counter() - t) * 1000)
         parts = out if isinstance(out, list) else [{"t": "text", "text": str(out) or "Done."}]
         self.trace.append({"at": time.time(), "name": call.name, "args": call.args, "text": " ".join(p.get("text", "(picture)") for p in parts), "error": not ok, "ms": int((time.perf_counter() - t) * 1000)})
-        if call.name in ("type_text", "press_keys", "control"):
+        if call.name in ("type_text", "press_keys", "control") or call.name == "selected_text" and call.args.get("action") == "replace":
             self.undo.fresh = False
         return {"id": call.id, "name": call.name, "parts": parts, "error": not ok}
 
@@ -283,6 +288,9 @@ class Toolbox:
         now, muted = system_volume(target, mute)
         return f"Volume is {round(now * 100)} percent{', muted' if muted else ''}."
 
+    def do_brightness(self, turn, level=None, change=0):
+        return f"Brightness is {self.pc.brightness(level, change or 0)} percent."
+
     def do_media(self, turn, action):
         self.pc.media(action)
         return "Done."
@@ -333,6 +341,39 @@ class Toolbox:
             return self.hands.steps(turn, steps)
         return self.hands.act(turn, action, **where)
 
+    def selection(self, turn, copy: bool = True) -> str:
+        """What is selected in the window in front. copy: if Windows cannot tell, the program is asked to copy it."""
+        window, title, _ = self.pc.front()
+        text = ""
+        try:
+            text = self.helper.selected()
+        except Exception as e:                                          # some programs never answer
+            log.info("selection: %s", e)
+        text = text or (self.pc.copy_selection() if copy else "")
+        turn.selection = window if text else None
+        return text
+
+    def do_selected_text(self, turn, action, text=""):
+        if action == "read":
+            return self.selection(turn) or "Nothing is selected in the window in front."
+        window = getattr(turn, "selection", None)
+        if not window:
+            raise ValueError("read the selection first")
+        if not text.strip():
+            raise ValueError("give the new text")
+        now, title, program = self.pc.front()
+        if now != window:
+            raise ValueError("another window is in front now, so nothing was replaced")
+        if self.pc.TERMINALS.match(program):
+            raise ValueError("text in a terminal cannot be replaced")
+        if not REWORDING.search(turn.heard):
+            self._need("Shall I replace the selected text?", text[:600])
+        if self.pc.front()[0] != window:
+            raise ValueError("another window is in front now, so nothing was replaced")
+        turn.selection = None                                           # once only: afterwards something else is selected
+        self.pc.write_over(text.strip("\n"))
+        return "Replaced. Ctrl+Z in that program brings the old text back."
+
     def do_clipboard(self, turn, action, text=""):
         if action == "write":
             self.pc.set_clipboard(text)
@@ -340,7 +381,7 @@ class Toolbox:
         return self.pc.get_clipboard()[:12000] or "The clipboard has no text."
 
     # -- files and system
-    def do_files(self, turn, action, query="", path=""):
+    def do_files(self, turn, action, query="", path="", page=1):
         if action == "find":
             hits = self.pc.find_files(query, path)
             return "Newest first:\n" + "\n".join(f"- {p}" for p in hits) if hits else "No file with that name in the usual folders."
@@ -360,6 +401,9 @@ class Toolbox:
         if turn.outside and not turn.said(p.stem):
             self._need("Shall I read this file?", str(p))
         self.status(f"Reading {p.name[:40]}")
+        if p.suffix.lower() in self.pc.DOCUMENTS:
+            self.pc.may_read(p)
+            return f"Contents of {p}:\n{self.helper.document(str(p), int(page or 1))}"
         return f"Contents of {p}:\n{self.pc.read_text(p)}"
 
     def do_change_file(self, turn, action, path, to="", content=""):

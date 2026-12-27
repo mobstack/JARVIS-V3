@@ -242,6 +242,7 @@ class Player:
 
     def __init__(self, on_started=None, on_finished=None, on_fragment=None):
         self.on_started, self.on_finished, self.on_fragment = on_started, on_finished, on_fragment
+        self.on_play = None                        # fn(piece, rate, samples written before it, when it will be heard)
         self.volume = 1.0
         self.level = 0.0
         self.speaking = False                      # real voice queued or being heard, as opposed to prepared silence
@@ -356,6 +357,8 @@ class Player:
                     C.memmove(ptr, piece, n * 2)
                     out.call(4, (W.UINT, W.DWORD), n, 0, where="ReleaseBuffer")
                     marks.append((written, _level(piece) if real else 0.0, tag, first))
+                    if self.on_play:
+                        self.on_play(piece, rate, written, time.perf_counter() + pad.value / rate)
                     written += n
                     if first and self.on_started:
                         self.on_started()

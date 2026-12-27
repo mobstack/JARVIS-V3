@@ -161,8 +161,8 @@ class Helper:
             self._woken[what] = now
             self.send({"op": "warm", "what": what, "voice": voice})
 
-    def transcribe(self, pcm: bytes, rate: int, timeout: float = 40) -> dict:
-        return self.send({"op": "stt", "rate": rate}, pcm).wait(timeout).header
+    def transcribe(self, pcm: bytes, rate: int, timeout: float = 40, plain: bool = False) -> dict:
+        return self.send({"op": "stt", "rate": rate, "plain": plain}, pcm).wait(timeout).header
 
     def hear(self, pcm: bytes, callback) -> None:
         """Like transcribe, but without waiting for it."""
@@ -171,6 +171,13 @@ class Helper:
     def listen(self, pcm: bytes, callback) -> None:
         """Compares a little sound with "Hey Jarvis"."""
         self.send({"op": "wake"}, pcm, callback, use=False)
+
+    def unecho(self, mic: bytes, played: bytes, new: bool, callback) -> None:
+        """Takes what was being played out of what the microphone heard. new: the two have been lined up afresh."""
+        self.send({"op": "unecho", "mic": len(mic), "new": new}, mic + played, callback)
+
+    def document(self, path: str, page: int = 1, timeout: float = 60) -> str:
+        return self.send({"op": "document", "path": path, "page": page}).wait(timeout).header["text"]
 
     def speak(self, text: str, voice: str, speed: float, group: int, callback) -> None:
         self.send({"op": "tts", "text": text, "voice": voice, "speed": speed, "group": group}, callback=callback)
@@ -193,6 +200,9 @@ class Helper:
 
     def focused(self, timeout: float = 5) -> list:
         return self.send({"op": "ui", "what": "focused", "args": []}).wait(timeout).header["found"]
+
+    def selected(self, timeout: float = 3) -> str:
+        return self.send({"op": "ui", "what": "selected", "args": []}).wait(timeout).header["found"]
 
     # -- lifetime
     @property

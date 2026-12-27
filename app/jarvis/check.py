@@ -118,6 +118,24 @@ def run() -> int:
     except (HelperError, OSError) as e:
         r(False, "Reading text", str(e))
 
+    # a PDF of one line, written here
+    try:
+        import tempfile
+        body = b"BT /F1 24 Tf 40 80 Td (The invoice is due on Friday) Tj ET"
+        parts = [b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Kids[3 0 R]/Count 1>>", b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 500 160]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>",
+                 b"<</Length %d>>stream\n%s\nendstream" % (len(body), body), b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"]
+        with tempfile.TemporaryDirectory(prefix="jarvis-") as d:
+            f = paths.Path(d) / "trial.pdf"
+            f.write_bytes(b"%PDF-1.4\n" + b"".join(b"%d 0 obj%s endobj\n" % (i, p) for i, p in enumerate(parts, 1)) + b"trailer<</Root 1 0 R/Size 6>>\n%%EOF")
+            text = helper.document(str(f))
+        r("due on Friday" in text, "Documents", "PDF, Word, Excel and PowerPoint files can be read")
+    except (HelperError, OSError) as e:
+        r(False, "Documents", str(e))
+    try:
+        r(None, "Brightness", f"{actions.brightness()} percent")
+    except actions.ActionError as e:
+        r(None, "Brightness", str(e))
+
     # chess: a board picture whose answer is known
     try:
         sample = paths.ASSETS / "board_sample.npz"

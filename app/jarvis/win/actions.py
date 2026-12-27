@@ -14,7 +14,7 @@ from pathlib import Path
 
 from ..log import log
 from . import api
-from .hotkey import MODS, VK, send_keys
+from .hotkey import MODS, VK, key_down, send_keys
 
 NO_WINDOW = 0x08000000
 HOME = Path(os.environ.get("USERPROFILE") or Path.home())
@@ -313,6 +313,107 @@ def set_clipboard(text: str) -> None:
     _clipboard(write)
 
 
+TERMINALS = re.compile(r"^(cmd|powershell|pwsh|windowsterminal|openconsole|conhost|mintty|putty|kitty|alacritty|wezterm.*|wsl|ubuntu|bash|tabby|hyper)(\.exe)?$", re.I)
+_BOUND = {2, 3, 9, 14, *range(0x80, 0x90), *range(0x200, 0x400)}        # clipboard formats that are not plain memory: pictures come as another format too
+
+
+def _keep_clipboard() -> list | None:
+    """Everything on the clipboard, to be put back. None when it is too much to hold."""
+    def read():
+        kept, total, f = [], 0, 0
+        while f := api.EnumClipboardFormats(f):
+            h = api.GetClipboardData(f) if f not in _BOUND else None
+            n = api.GlobalSize(h) if h else 0
+            total += n
+            if total > 32_000_000:
+                return None
+            p = api.GlobalLock(h) if n else None
+            if p:
+                kept.append((f, C.string_at(p, n)))
+                api.GlobalUnlock(h)
+        return kept
+    return _clipboard(read)
+
+
+def _put_clipboard(kept: list) -> None:
+    def write():
+        api.EmptyClipboard()
+        for f, data in kept:
+            h = api.GlobalAlloc(0x2, max(1, len(data)))
+            C.memmove(api.GlobalLock(h), data, len(data))
+            api.GlobalUnlock(h)
+            api.SetClipboardData(f, h)
+    _clipboard(write)
+
+
+def _passing(text: str) -> list:
+    """Text for the clipboard that is there for a moment only: clipboard histories are asked to leave it out."""
+    return [(13, (text + "\0").encode("utf-16-le")), (api.RegisterClipboardFormatW("ExcludeClipboardContentFromMonitorProcessing"), b"\0\0\0\0")]
+
+
+def copy_selection() -> str:
+    """Has the program in front copy what is selected, and puts your clipboard back. Ctrl+Insert, because Ctrl+C would stop a program in a terminal."""
+    kept = _keep_clipboard()
+    if kept is None:
+        return ""
+    before = api.GetClipboardSequenceNumber()
+    press("ctrl+insert")
+    end = time.monotonic() + 0.45
+    while api.GetClipboardSequenceNumber() == before:
+        if time.monotonic() > end:
+            return ""
+        time.sleep(0.02)
+    time.sleep(0.04)
+    try:
+        return get_clipboard().replace("\r\n", "\n").strip()[:12000]
+    finally:
+        _put_clipboard(kept)
+
+
+def write_over(text: str) -> None:
+    """Puts text in place of the selection. Several lines are pasted, because typing Enter would send a message in many programs."""
+    if "\n" not in text:
+        type_text(text)
+        return
+    kept = _keep_clipboard()
+    if kept is None:
+        raise ActionError("The clipboard holds too much to set aside, so I can't paste.")
+    _put_clipboard(_passing(text.replace("\r\n", "\n").replace("\n", "\r\n")))
+    press("ctrl+v")
+    time.sleep(0.8)                                                        # programs fetch it in their own time
+    _put_clipboard(kept)
+
+
+# ---------------------------------------------------------------- brightness
+
+DARKEST = 5                                                                # at 0 some laptops switch the light off altogether
+
+
+def brightness(level: int | None = None, change: int = 0) -> int:
+    """Reads, and optionally sets, the brightness of the built-in screen in percent."""
+    k = C.WinDLL("kernel32", use_last_error=True)
+    k.CreateFileW.restype, k.CreateFileW.argtypes = W.HANDLE, [W.LPCWSTR, W.DWORD, W.DWORD, C.c_void_p, W.DWORD, W.DWORD, W.HANDLE]
+    k.DeviceIoControl.argtypes = [W.HANDLE, W.DWORD, C.c_void_p, W.DWORD, C.c_void_p, W.DWORD, C.c_void_p, C.c_void_p]
+    h = k.CreateFileW(r"\\.\LCD", 0x80000000, 3, None, 3, 0, None)
+    now, n = (C.c_ubyte * 3)(), W.DWORD()
+    if h in (None, C.c_void_p(-1).value):
+        raise ActionError("Only the brightness of a built-in screen can be changed, and I can't find one.")
+    try:
+        if not k.DeviceIoControl(h, 0x230498, None, 0, now, 3, C.byref(n), None):
+            raise ActionError("This screen doesn't let Windows change its brightness.")
+        value = now[2] if now[0] == 2 or now[0] == 3 and battery_only() else now[1]
+        if level is not None or change:
+            value = max(DARKEST, min(100, round(level if level is not None else value + change)))
+            levels = (C.c_ubyte * 256)()
+            if k.DeviceIoControl(h, 0x230494, None, 0, levels, 256, C.byref(n), None) and n.value:
+                value = min((x for x in levels[:n.value] if x >= DARKEST), key=lambda x: abs(x - value), default=value)
+            if not k.DeviceIoControl(h, 0x23049C, (C.c_ubyte * 3)(3, value, value), 3, None, 0, C.byref(n), None):
+                raise ActionError("Windows didn't let me change the brightness.")
+        return value
+    finally:
+        api.CloseHandle(h)
+
+
 # ---------------------------------------------------------------- files
 
 PLACES = {"desktop": "Desktop", "documents": "Documents", "downloads": "Downloads", "pictures": "Pictures", "music": "Music", "videos": "Videos", "home": ""}
@@ -372,20 +473,20 @@ def find_files(query: str, where: str = "", limit: int = 25, seconds: float = 6.
     return [p for _, p in sorted(hits, reverse=True)[:limit]]
 
 
-def read_text(path: Path, limit: int = 14000) -> str:
+DOCUMENTS = {".pdf", ".docx", ".xlsx", ".xlsm", ".pptx"}                   # read in the helper, see worker/documents.py
+
+
+def may_read(path: Path) -> None:
     if PRIVATE.search(str(path)):
         raise ActionError("That file holds credentials or private keys, so I leave it alone.")
     if not path.is_file():
         raise ActionError(f"There is no file at {path}.")
-    if path.stat().st_size > 30_000_000:
+    if path.stat().st_size > (100_000_000 if path.suffix.lower() in DOCUMENTS else 30_000_000):
         raise ActionError("That file is too large to read.")
-    if path.suffix.lower() == ".docx":
-        import zipfile
-        with zipfile.ZipFile(path) as z:
-            xml = z.read("word/document.xml").decode("utf-8", "replace")
-        text = re.sub(r"<[^>]+>", "", re.sub(r"</w:p>|<w:br/>", "\n", xml))
-        import html
-        return html.unescape(text)[:limit]
+
+
+def read_text(path: Path, limit: int = 14000) -> str:
+    may_read(path)
     raw = path.read_bytes()[: limit * 4]
     if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
         return raw.decode("utf-16", "replace")[:limit]
@@ -561,6 +662,12 @@ def battery() -> tuple[int, bool] | None:
     p = POWERSTATUS()
     api.kernel32.GetSystemPowerStatus(C.byref(p))
     return None if p.flag == 128 or p.percent == 255 else (p.percent, bool(p.flag & 8))
+
+
+def battery_only() -> bool:
+    p = POWERSTATUS()
+    api.kernel32.GetSystemPowerStatus(C.byref(p))
+    return p.ac == 0
 
 
 def locked() -> bool:

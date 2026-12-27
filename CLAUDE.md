@@ -61,6 +61,10 @@ Speed matters here: `app._try_window` lists the window before the AI is asked, `
 
 **Wake word** (`wake.py`, `speech.Name`). Off by default. The helper compares sound (lane `call`), and `_converse(called=True)` drops the request unless the real transcription contains the name. `Helper.needed` keeps the helper alive. A request ends after silence (relative to the room's noise) or with the word "over", which the real hearing looks for at short pauses; the keyword model is not reliable for it. A request that began this way gives no extra rights: permission is still a click or the key.
 
+After an answer, `WakeWord.invite` takes the next request without the name (`unnamed`), only in conversations that began with it (`Jarvis._follow`). While he speaks, `worker/echo.py` subtracts what `Player.on_play` reports from the microphone sound; the keyword model then listens for "stop", with the real hearing as a second opinion. `wants_silence` ignores words he is saying himself ("Stockfish" sounds like "stop").
+
+**Dictation, selection, documents.** `PushToTalk` exists twice (talk, dictation) and chains `WM_HOTKEY`. Dictated text never reaches the AI, the history or the log. `selected_text` reads through UI Automation, then by Ctrl+Insert (Ctrl+C would stop a program in a terminal) with the clipboard put back; `replace` is free only if the user's words ask for a change, once, in the same window. `worker/documents.py` reads office files and PDFs in the helper.
+
 **Settings** (`config.py`). Every key must be in `DEFAULTS`; unknown keys raise, and only values that differ from the default are saved. In `config.set(voice__speed=1.1)` a double underscore stands for a dot.
 
 ## Promises to keep

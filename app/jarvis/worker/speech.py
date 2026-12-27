@@ -27,7 +27,8 @@ class Ears:
         s.accept_waveform(16000, np.zeros(8000, np.float32))
         self._rec.decode_stream(s)
 
-    def transcribe(self, pcm: bytes, rate: int) -> str:
+    def transcribe(self, pcm: bytes, rate: int, plain: bool = False) -> str:
+        """plain: exactly what was heard, without repairing JARVIS's name."""
         x = np.frombuffer(pcm[: len(pcm) & ~1], np.int16).astype(np.float32) / 32768
         x = trim(x, rate)
         if len(x) < rate * 0.12:
@@ -43,11 +44,14 @@ class Ears:
             s.accept_waveform(rate, np.concatenate([pad, part, pad]))
             self._rec.decode_stream(s)
             out.append(s.result.text.strip())
-        return tidy(" ".join(t for t in out if t))
+        text = " ".join(t for t in out if t)
+        return text if plain else tidy(text)
 
 
 class Name:
     """Notices "Hey Jarvis" in a stream of sound (sherpa-onnx keyword spotter, 3 million weights)."""
+
+    STOP = "▁ST O P :2.0 #0.15 @STOP"
 
     def __init__(self, folder: Path):
         import sherpa_onnx as so
@@ -55,6 +59,24 @@ class Name:
         self._k = so.KeywordSpotter(tokens=str(folder / "tokens.txt"), encoder=f("encoder"), decoder=f("decoder"), joiner=f("joiner"), num_threads=1, provider="cpu",
                                     keywords_file=str(Path(__file__).resolve().parent.parent / "assets" / "wake_word.txt"))
         self._s = self._k.create_stream()
+        self.restart()
+
+    def restart(self) -> None:
+        """He begins to speak: from here on "stop" counts too, in the sound his own voice was taken out of."""
+        self._over, self._peak = self._k.create_stream(self.STOP), 0.0
+
+    def over_him(self, x: np.ndarray) -> str:
+        """"STOP", "HEY_JARVIS" or nothing."""
+        self._peak = max(self._peak * 0.98, float(np.abs(x).max()) if len(x) else 0.0)
+        self._over.accept_waveform(16000, x * min(8.0, 0.3 / max(0.001, self._peak)))
+        word = ""
+        while self._k.is_ready(self._over):
+            self._k.decode_stream(self._over)
+            found = self._k.get_result(self._over)
+            if found:
+                self._k.reset_stream(self._over)
+                word = found
+        return word
 
     def heard(self, pcm: bytes) -> bool:
         self._s.accept_waveform(16000, np.frombuffer(pcm[: len(pcm) & ~1], np.int16).astype(np.float32) / 32768)

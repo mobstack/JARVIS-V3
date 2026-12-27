@@ -71,7 +71,7 @@ class PushToTalk:
     TAP_SECONDS = 0.25                      # shorter than this is a tap, not speech
     LIMIT_SECONDS = 90                      # a jammed key must not record for ever
 
-    def __init__(self, host, on_press, on_release, on_tap=None):
+    def __init__(self, host, on_press, on_release, on_tap=None, name: str = "push-to-talk", first_id: int = 1):
         """on_release(held_seconds) is called for real speech, on_tap() for a quick tap."""
         self.host, self.on_press, self.on_release, self.on_tap = host, on_press, on_release, on_tap
         self.pass_taps = True
@@ -80,13 +80,15 @@ class PushToTalk:
         self.latched = False                # True when Windows hides the key state from us (an administrator window has focus)
         self._t0 = 0.0
         self._timer = None
+        self.name, self.first_id = name, first_id
+        self._next = host.handlers.get(api.WM_HOTKEY)          # a second set of keys, for dictation, shares the window
         host.handlers[api.WM_HOTKEY] = self._hotkey
 
     def bind(self, *combos: str) -> dict[str, str]:
         """Replaces the bindings. Returns {combo: reason} for each one that could not be set."""
         self.unbind()
         failed = {}
-        for i, text in enumerate(c for c in combos if c):
+        for i, text in enumerate((c for c in combos if c), self.first_id - 1):
             try:
                 mods, vk = parse(text)
             except ValueError as e:
@@ -97,7 +99,7 @@ class PushToTalk:
             else:
                 e = C.get_last_error()
                 failed[text] = "another application is already using it" if e == api.ERROR_HOTKEY_ALREADY_REGISTERED else f"Windows refused it (error {e})"
-        log.info("push-to-talk bound: %s%s", ", ".join(k[2] for k in self.keys.values()) or "none", f"; failed: {failed}" if failed else "")
+        log.info("%s bound: %s%s", self.name, ", ".join(k[2] for k in self.keys.values()) or "none", f"; failed: {failed}" if failed else "")
         return failed
 
     def unbind(self) -> None:
@@ -111,7 +113,7 @@ class PushToTalk:
 
     def _hotkey(self, wp, lp):
         if wp not in self.keys:
-            return None
+            return self._next(wp, lp) if self._next else None
         if self.active is not None:
             if self.latched:                # second press ends a latched recording
                 self._finish()

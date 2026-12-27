@@ -17,7 +17,7 @@ Windows 10 (1803 or newer) or 11, 64-bit. No administrator rights. Everything st
 | Downloaded part | Size | From |
 |---|---|---|
 | Python 3.13.17, private copy | 11 MB | python.org |
-| NumPy, sherpa-onnx (speech engine), python-chess | 31 MB | pypi.org |
+| NumPy, sherpa-onnx (speech engine), python-chess, pypdfium2 (PDF files) | 36 MB | pypi.org |
 | Hearing: NVIDIA Parakeet 110M | 103 MB | github.com/k2-fsa |
 | Voice "Swift": Piper, British male | 64 MB | github.com/k2-fsa |
 | Stockfish 19 | 78 MB | github.com/official-stockfish |
@@ -73,6 +73,14 @@ Engine help during a live game against another person breaks the rules of Chess.
 Scroll down. · In Settings, switch on dark mode.* He finds buttons and fields by their names, and does several steps in a row if needed.
 **To stop him, press F5 or move the mouse yourself.**
 
+**Dictation.** Hold **F7**, speak, let go: your words are typed where the cursor is, in any program. No AI takes part. The key can be changed or removed in Settings → Talking; a quick tap still
+reaches the program. If another window comes to the front meanwhile, he shows the text instead of typing it there.
+
+**Selected text.** Select something and say *Make this polite. · Fix this. · Shorten this paragraph. · Translate this to Spanish. · What does the selected text mean?* If you want it changed, he puts the new
+text in its place, and Ctrl+Z brings the old one back. Your clipboard is left as it was.
+
+**Documents.** *Summarise the PDF from my downloads. · What is the total in the budget spreadsheet?* He reads PDF, Word, Excel and PowerPoint files, long ones in parts, and scanned pages with Windows' text recognition.
+
 **Bigger jobs.** *Install the GitHub repo slugify, integrate it into my robot project, run it and tell me if it works.* He hands such work to **Claude Code**, which must be
 installed and signed in on this PC. It works on its own for minutes while you do something else, and he tells you the result.
 
@@ -82,7 +90,7 @@ installed and signed in on this PC. It works on its own for minutes while you do
 - *How is the job going? · Stop the job. · Continue the job and add a test.* F5 does not stop a job. Closing JARVIS does.
 - Jobs count towards the limits of your Claude plan.
 
-**Timers, reminders, sums, volume, battery and the time** are answered on this PC at once, without the AI. When a reminder comes, say
+**Timers, reminders, sums, volume, brightness (*Brightness 40. · Dim the screen.*), battery and the time** are answered on this PC at once, without the AI. When a reminder comes, say
 *Snooze* or *Snooze for five minutes*.
 
 **When something goes wrong,** say *That went wrong*, or *That went wrong, you opened the wrong app*. He saves the last ten minutes (what was said, what he did,
@@ -98,8 +106,11 @@ leaves a file alone if it has been changed since. For text he typed in a program
 Switch it off in Settings → Everyday.
 
 **Hey Jarvis.** Settings → Everyday → *Hey Jarvis* lets you talk without the key: *Hey Jarvis, what time is it?*
-He stops listening about a second after you stop speaking. Say *over* at the end, as on a radio, and he answers sooner, even in a noisy room: *Hey Jarvis, open Spotify, over.* It is off until you switch it on, because the microphone then stays open.
-A small model on this PC compares the sound with that one phrase; nothing is saved or sent until he has heard it. He does not listen for it while he speaks or while the PC is locked. Permission
+He stops listening about a second after you stop speaking. Say *over* at the end, as on a radio, and he answers sooner, even in a noisy room: *Hey Jarvis, open Spotify, over.*
+After his answer you can go on for about six seconds without his name: *And tomorrow?* *Thank you* ends it. Everything loud enough that is said in that time counts as meant for him; to switch this off: *Keep listening after an answer*.
+While he speaks, say *Stop*, or *Hey Jarvis* and your next question. His own voice is taken out of the sound first, but on loudspeakers he may need to hear it twice. F5 always works.
+It is off until you switch it on, because the microphone then stays open.
+A small model on this PC compares the sound with that one phrase; nothing is saved or sent until he has heard it. He does not listen while the PC is locked. Permission
 still needs a click or F5, so a voice from the television cannot say yes for you.
 
 ---
@@ -153,6 +164,7 @@ If the folder is missing, he falls back to a simple list in `data\memory.txt`.
 | Your voice | Never. It is turned into text here; the recording is not saved. |
 | What you said, as text | Goes to the AI service you chose, with the time and, while screen vision is on, the title of the window in front. |
 | Bigger jobs | The task and the files Claude Code reads for it go to Anthropic, through your own Claude account. |
+| Selected text and documents | What you ask about goes to the AI service: the selected text, or the text of the file. What you dictate with F7 does not. |
 | Names of buttons and fields | When he works in a program for you, the names of what is in that window go to the AI service, never what is in a password field. |
 | Calendar and email | Only if you connect them. What he looks up to answer you goes to the AI service. For the morning summary it does not: that is put together on this PC. |
 | "Hey Jarvis" | The sound is compared on this PC and forgotten after two seconds. |

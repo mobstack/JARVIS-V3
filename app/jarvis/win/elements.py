@@ -102,3 +102,24 @@ def focused() -> list:
     """[kind, name, password] of what receives the keyboard."""
     with apartment(), _automation() as ui, _get(ui, 8) as e:
         return _describe(e)
+
+
+def selected(hwnd: int = 0, limit: int = 12000) -> str:
+    """The text you have selected in the program in front, if it tells Windows. Nothing is pressed or copied for this."""
+    with apartment(), _automation() as ui, _get(ui, 6, (W.HWND,), hwnd) if hwnd else _get(ui, 8) as e:
+        if not e or _number(e, 35):                                       # never from a password field
+            return ""
+        with _get(e, 16, (C.c_int,), 10014) as anything:
+            if not anything:
+                return ""
+            out = []
+            with anything.query("{32EBA289-3583-42C9-9C59-3B6D9A1E9B6A}") as text, _get(text, 5) as ranges:
+                for i in range(_number(ranges, 3) if ranges else 0):
+                    with _get(ranges, 4, (C.c_int,), i) as r:
+                        p = C.c_void_p()
+                        r.call(12, (C.c_int, PVP), limit, C.byref(p))
+                        try:
+                            out.append(C.wstring_at(p) if p.value else "")
+                        finally:
+                            _ole.SysFreeString(p)
+            return "\n".join(out).replace("\r\n", "\n").replace("\r", "\n").strip()[:limit]

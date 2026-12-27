@@ -94,6 +94,20 @@ class Overlay:
         self._relayout()
         self._later(seconds if seconds is not None else min(9.0, 1.6 + len(self.text) / 38))
 
+    def invite(self):
+        """He listens on for a moment. The answer stays readable; without one, the listening ring shows it."""
+        if self.state == "resting":
+            self._cancel_hide()
+            self.status = "Listening"
+            self._relayout()
+        elif self.state != "notice":                                     # an error message stays readable
+            self.listening()
+            self.live()
+
+    def end_invite(self):
+        if self.state == "resting" and self.status == "Listening" or self.state == "listening":
+            self.hide()
+
     def notice(self, text: str, seconds: float = 6.0, warn: bool = True):
         self._set("notice", text, "", "")
         self.tone = AMBER if warn else CYAN

@@ -83,7 +83,8 @@ class Lane(threading.Thread):
 class Worker:
     def __init__(self, models: Path):
         self.models, self.engines = models, models.parent / "engines"
-        self.ears = self.voice = self.reader = self.name = None
+        self.ears = self.voice = self.reader = self.name = self.echo = None
+        self.before = 0.0
         self.cancelled: set = set()
         self.hear, self.speak, self.see, self.touch, self.call = Lane("hear"), Lane("speak"), Lane("see"), Lane("touch"), Lane("call")
 
@@ -121,14 +122,38 @@ class Worker:
     def stt(self, h, data, t):
         ears = self._ears()
         loaded = _ms(t)
-        text = ears.transcribe(data, h["rate"])
+        text = ears.transcribe(data, h["rate"], h.get("plain", False))
         send({"id": h["id"], "text": text, "ms": _ms(t), "load_ms": loaded})
 
-    def wake(self, h, data, t):
+    def _name(self):
         if self.name is None:
             from .speech import Name
             self.name = Name(self.models / "wake")
-        send({"id": h["id"], "heard": self.name.heard(data)})
+        return self.name
+
+    def wake(self, h, data, t):
+        send({"id": h["id"], "heard": self._name().heard(data)})
+
+    def unecho(self, h, data, t):
+        """Microphone sound without JARVIS's own voice: the first h["mic"] bytes were heard while the rest was being played."""
+        import numpy as np
+        from .echo import Echo, at_16k
+        if h["new"] or self.echo is None:
+            self.echo, self.before = Echo(), 0.0
+            self._name().restart()
+        mic, ref = (np.frombuffer(b, np.int16).astype(np.float32) / 32768 for b in (data[:h["mic"]], data[h["mic"]:]))
+        left = self.echo.clean(mic, at_16k(ref, self.before, len(mic)))
+        self.before = float(ref[-1])
+        send({"id": h["id"], "word": self._name().over_him(left)}, (np.clip(left, -1, 1) * 32767).astype("<i2").tobytes())
+
+    def document(self, h, data, t):
+        from .documents import read
+        try:
+            send({"id": h["id"], "text": read(h["path"], h["page"])})
+        except ImportError:
+            send({"id": h["id"], "error": "the part that reads PDF files is missing. Running Install JARVIS again adds it"})
+        except ValueError as e:                                         # said as it is, without the name of the error
+            send({"id": h["id"], "error": str(e)})
 
     def tts(self, h, data, t):
         if h["group"] in self.cancelled:
@@ -171,7 +196,7 @@ class Worker:
         send({"id": h["id"], "found": getattr(elements, h["what"])(*h["args"]), "ms": _ms(t)})
 
     def run(self):
-        lanes = {"wake": (self.call, self.wake), "ui": (self.touch, self.ui), "stt": (self.hear, self.stt), "tts": (self.speak, self.tts), "chess": (self.see, self.chess), "ocr": (self.see, self.ocr)}
+        lanes = {"wake": (self.call, self.wake), "unecho": (self.call, self.unecho), "document": (self.see, self.document), "ui": (self.touch, self.ui), "stt": (self.hear, self.stt), "tts": (self.speak, self.tts), "chess": (self.see, self.chess), "ocr": (self.see, self.ocr)}
         while True:
             h, data = receive()
             if h is None or h["op"] == "exit":

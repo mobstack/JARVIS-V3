@@ -20,7 +20,7 @@ from .tray import popup
 
 BG, SIDE, CARD, EDGE, HOT = 0xFF0A0E13, 0xFF070A0E, 0xFF111820, 0xFF1D2731, 0xFF1A242E
 SOFT, DIM, CYAN, AMBER, GREEN = 0xFFE9F2F8, 0xFF8CA0AF, 0xFF58D6FF, 0xFFFFB454, 0xFF6FE3B4
-WIDTH, HEIGHT, NAV = 680, 610, 148
+WIDTH, HEIGHT, NAV = 680, 665, 148
 CREF = lambda argb: ((argb & 0xFF) << 16) | (argb & 0xFF00) | ((argb >> 16) & 0xFF)       # noqa: E731
 
 
@@ -83,6 +83,7 @@ class SettingsWindow:
             return [
                 Row("hotkey", "Talk key", "Hold it in any program, speak, and let go.", "keys.talk"),
                 Row("hotkey", "Alternative key", "A second key that works the same way, for when another program needs the first.", "keys.alternative", clearable=True),
+                Row("hotkey", "Dictation key", "Hold it and speak, and your words are typed where the cursor is.", "keys.dictate", clearable=True),
                 Row("toggle", "Quick taps go through", "A brief tap still reaches the program in front, so F5 keeps refreshing pages.", "keys.pass_quick_tap"),
                 Row("toggle", "Microphone", "Opens only while the key is held, unless Hey Jarvis is on. Off means it cannot open at all.", "mic.enabled"),
                 Row("choice", "Which microphone", "", "mic.device", options=[("", "Windows default")] + mics, shown=names.get(c["mic.device"], "Windows default")),
@@ -130,6 +131,7 @@ class SettingsWindow:
             has = {n: self.key_status.setdefault(n, bool(keys.load(n))) for n in ("calendar", "mail")}
             return [
                 Row("toggle", "Hey Jarvis", "Talk without the key. The microphone then stays open; what it hears is checked on this PC and not kept.", "", get=lambda: c["wake.enabled"], set=self._wake),
+                Row("toggle", "Keep listening after an answer", "With Hey Jarvis: go on talking for a few seconds without saying his name.", "wake.follow"),
                 Row("toggle", "Morning summary", "Your first \"good morning\" brings weather, reminders, calendar, email and news.", "brief.morning"),
                 Row("secret", "Calendar address", "Saved. Paste a new one to replace it." if has["calendar"] else "The private iCal address of your calendar. Read only.", "", cue="\u2022" * 20 if has["calendar"] else "https://...  .ics", width=230, name="calendar"),
                 Row("text", "Email address", "He can read your inbox, never send or change it.", "mail.address", cue="you@gmail.com", width=230),
@@ -318,6 +320,7 @@ class SettingsWindow:
                 self._save({r.key: ""})
             else:
                 self.capture = r
+                self.app.dictation.unbind()
                 self.app.ptt.unbind()                                  # so that the current key can be pressed here too
                 self.app.host.dialogs.discard(self.hwnd)
         elif r.kind == "slider":
@@ -389,7 +392,7 @@ class SettingsWindow:
     def _save(self, changes: dict):
         self.app.config.update(changes)
         k = set(changes)
-        if k & {"keys.talk", "keys.alternative"}:
+        if k & {"keys.talk", "keys.alternative", "keys.dictate"}:
             failed = self.app.rebind()
             bad = {n: failed[changes[n]] for n in k if changes[n] in failed}
             self._say(next(iter(bad.values())).capitalize() + "." if bad else "", AMBER)

@@ -21,18 +21,19 @@ from .brain import persona
 from .brain.hands import ordered, points_at_window
 from .brain.brain import Brain, BrainError, Interrupted, friendly
 from .brain.providers import PRESETS, Call, create
-from .brain.quick import Quick, chess_hints, clean, wants_chess, wants_screen, which_monitor, yes_or_no
+from .brain.quick import DONE, Quick, about_selection, chess_hints, clean, wants_chess, wants_screen, which_monitor, yes_or_no
 from .brain.speakable import Chunker, speakable
 from .brain.tools import Toolbox
 from .brain.vault import Vault, open_memory
 from .browser import Browser
 from .config import Config
+from .dictation import written
 from .eyes import Eyes
 from .jobs import Jobs
 from .log import log
 from .reminders import Reminders
 from .shortcuts import Shortcuts
-from .wake import WakeWord, without_over
+from .wake import WakeWord, wants_silence, without_over
 from .win import actions, api, audio
 from .win.hint import BoardHint
 from .win.host import Host
@@ -201,9 +202,12 @@ class Jarvis:
         self.jobs = self.toolbox.jobs = Jobs(self._job_done, self._job_step)
         self.accounts = self.toolbox.accounts = Accounts(self.config)
         self.shortcuts = self.toolbox.shortcuts = Shortcuts(paths.DATA / "shortcuts.json")
-        self.wake = WakeWord(self.helper, self._deaf, self._called, self._called_with, self._wake_failed)
+        self.wake = WakeWord(self.helper, self._deaf, self._called, self._called_with, self._wake_failed, on_lapse=lambda: self.host.call(self._lapsed), on_over_him=self._talked_over,
+                             talking=lambda: self.player.speaking and self.question is None and not self.recorder.active)
+        self.player.on_play = self.wake.played
         self.quick = Quick(actions, self.apps, audio.system_volume, self.config, self._forget, self.reminders, self._last_answer, self.jobs, self.toolbox.undo)
         self.ptt = PushToTalk(self.host, self._press, self._release, self._tap)
+        self.dictation = PushToTalk(self.host, self._dictate_press, self._dictate_release, self._dictate_tap, "dictation", 20)
         self.tray = Tray(self.host, self._menu, self.open_settings)
         self.turn: Turn | None = None
         self.question: Question | None = None
@@ -213,7 +217,9 @@ class Jarvis:
         self.cloud = True
         self.settings_window = self.transcript_window = None
         self._captions = ""
-        self._ignored_press = False
+        self._aloud = ["", ""]                          # the sentences being heard now
+        self._follow = False                            # the conversation began with "Hey Jarvis": after the answer he listens on
+        self._ignored_press = self._ignored_dictation = False
         self._pointed_at_privacy = -1e9
         self._said: list[tuple[float, str, str]] = []    # the same with times, for "that went wrong"
         self._greeted = ""
@@ -248,6 +254,7 @@ class Jarvis:
         if self.question:
             self.question.settle(False)
         self.ptt.unbind()
+        self.dictation.unbind()
         self.wake.stop()
         self.tray.close()
         self.helper.stop()
@@ -293,6 +300,10 @@ class Jarvis:
                 self.host.after(300, lambda: self.overlay.notice(f"{pretty(c['keys.talk'])} is unavailable: {why}. For now, hold {spare} instead.", 10))
         first = next(iter(self.ptt.keys.values()), None)
         self.overlay.hint = f"or hold {pretty(first[2])} and say yes or no" if first else ""
+        for text, why in self.dictation.bind(c["keys.dictate"]).items():
+            failed.setdefault(text, "that is already the key for talking" if text.lower() in (c["keys.talk"].lower(), c["keys.alternative"].lower()) else why)
+            if announce and self.ptt.keys and c["keys.talk"] not in failed:
+                self.host.after(300, lambda t=text: self.overlay.notice(f"Dictation has no key: {pretty(t)} is unavailable, because {failed[t]}. You can choose another in Settings, Talking.", 10))
         return failed
 
     def _slim(self) -> None:
@@ -322,7 +333,9 @@ class Jarvis:
 
     # ================================================================ push to talk
     def _press(self) -> None:
-        self._ignored_press = not self.config["mic.enabled"]
+        self._ignored_press = not self.config["mic.enabled"] or self.dictation.held
+        if self.dictation.held:
+            return
         if self._ignored_press:
             self.overlay.notice("The microphone is switched off. Right-click the tray icon to allow it.", 4)
             self.ptt.pass_taps = self.config["keys.pass_quick_tap"]
@@ -362,13 +375,8 @@ class Jarvis:
         self._refresh_tray()
         if self._ignored_press:
             return
-        try:
-            rec = self.recorder.stop()
-        except audio.AudioError as e:
-            self.overlay.notice(str(e), 8)
-            if audio.microphone_blocked() and time.monotonic() - self._pointed_at_privacy > 300:
-                self._pointed_at_privacy = time.monotonic()
-                actions.shell_open("ms-settings:privacy-microphone")
+        rec = self._recorded()
+        if rec is None:
             return
         log.info("heard %.1f s (held %.1f s, microphone open after %.0f ms, peak %.2f)", rec.seconds, held, self.recorder.opened_ms, rec.peak)
         if self.question is not None:
@@ -381,9 +389,89 @@ class Jarvis:
         self.overlay.thinking("", "")
         threading.Thread(target=self._converse, args=(turn, rec), name="conversation", daemon=True).start()
 
+    def _recorded(self) -> audio.Recording | None:
+        """Closes the microphone. None when it could not be used, which has been said then."""
+        try:
+            return self.recorder.stop()
+        except audio.AudioError as e:
+            self.overlay.notice(str(e), 8)
+            if audio.microphone_blocked() and time.monotonic() - self._pointed_at_privacy > 300:
+                self._pointed_at_privacy = time.monotonic()
+                actions.shell_open("ms-settings:privacy-microphone")
+            return None
+
+    # ---------------------------------------------------------------- dictation
+    def _dictate_press(self) -> None:
+        self.dictation.pass_taps = self.config["keys.pass_quick_tap"]
+        self._ignored_dictation = not self.config["mic.enabled"] or self.question is not None or self.ptt.held
+        if self._ignored_dictation:
+            if not self.config["mic.enabled"]:
+                self.overlay.notice("The microphone is switched off. Right-click the tray icon to allow it.", 4)
+            return
+        self._interrupt()
+        self.wake.cancel()
+        self.recorder.start(self.config["mic.device"])
+        self.overlay.listening()
+        self._refresh_tray(live=True)
+
+        def warm():
+            try:
+                self.helper.warm("ears")
+            except (HelperError, OSError) as e:
+                log.warning("helper: %s", e)
+            self.host.call(self._start_housekeeping)
+        threading.Thread(target=warm, name="get-ready", daemon=True).start()
+
+    def _dictate_tap(self) -> None:
+        self._refresh_tray()
+        if not self._ignored_dictation:
+            try:
+                self.recorder.stop()
+            except audio.AudioError:
+                pass
+            self.overlay.hide()
+
+    def _dictate_release(self, held: float) -> None:
+        self._refresh_tray()
+        if self._ignored_dictation:
+            return
+        rec = self._recorded()
+        if rec is None:
+            return
+        log.info("dictated %.1f s", rec.seconds)
+        turn = self.turn = Turn()
+        self.overlay.thinking("", "Writing")
+        threading.Thread(target=self._dictate, args=(turn, rec, api.GetForegroundWindow()), name="dictation", daemon=True).start()
+
+    def _dictate(self, turn: Turn, rec: audio.Recording, window) -> None:
+        try:
+            text = written(self.helper.transcribe(rec.pcm, audio.MIC_RATE, plain=True)["text"]) if rec.peak >= 0.004 else ""
+            if not re.search(r"\w", text):
+                self._ui(turn, self.overlay.notice, "I didn't catch that.", 2.5, False)
+                return
+            end = time.monotonic() + 2
+            while any(actions.key_down(k) for k in (0x10, 0x11, 0x12, 0x5B, 0x5C)) and time.monotonic() < end:      # Ctrl still held would turn letters into commands
+                time.sleep(0.02)
+            if turn.cancelled:
+                return
+            if api.GetForegroundWindow() != window:
+                self._ui(turn, self.overlay.notice, f"Not typed, because another window came to the front: {text}", 12)
+                return
+            self.toolbox.undo.fresh = False                             # "undo that" now means the text
+            actions.type_text(text)
+            log.info("typed %d characters", len(text))
+        except HelperError as e:
+            log.warning("helper: %s", e)
+            self._ui(turn, self.overlay.notice, f"My hearing failed: {e}.", 6)
+        except Exception:
+            log.exception("dictation")
+            self._ui(turn, self.overlay.notice, "Something went wrong. The details are in the log.", 6)
+        finally:
+            self.host.call(self._finish_turn, turn)
+
     def _mic_failed(self, e: audio.AudioError) -> None:
         """Said while the key is still down, not after a whole sentence spoken for nothing."""
-        if self.ptt.held:
+        if self.ptt.held or self.dictation.held:
             self.overlay.notice(str(e), 10)
 
     def _tap(self) -> None:
@@ -403,6 +491,7 @@ class Jarvis:
     def _interrupt(self) -> None:
         """Stops whatever is being said or worked on, at once."""
         t, self.turn = self.turn, None
+        self._follow = False
         if t:
             t.cancel()
             if self.brain:
@@ -438,14 +527,42 @@ class Jarvis:
                 threading.Thread(target=self._get_ready, name="get-ready", daemon=True).start()
         self.host.call(show)
 
+    def _keep_talking(self) -> None:
+        """The answer to a "Hey Jarvis" is over: for a few seconds the next request needs no name."""
+        if self._follow and self.turn is None and self.question is None and self.speaker.idle and not self.recorder.active:
+            self._follow = False
+            if self.wake.on and self.config["wake.follow"]:
+                self.wake.invite()
+                self.overlay.invite()
+
+    def _lapsed(self) -> None:
+        self.overlay.end_invite()
+
+    def _talked_over(self, text: str) -> None:
+        """Somebody spoke while he did. Only "stop" and his name count."""
+        want = wants_silence(text, " ".join(self._aloud))
+        if want:
+            def quiet():
+                if self.player.speaking and self.question is None:
+                    log.info("stopped by voice")
+                    self._interrupt()
+                    self.overlay.hide()
+                    if want == "listen":
+                        self.wake.invite()
+                        self.overlay.listening()
+                        self.overlay.live()
+            self.host.call(quiet)
+
     def _called_with(self, pcm: bytes) -> None:
+        unnamed = self.wake.unnamed
+
         def go():
             self._refresh_tray()
             if self._deaf():
                 return
             turn = self.turn = Turn()
             self.overlay.thinking("", "")
-            threading.Thread(target=self._converse, args=(turn, audio.Recording(pcm, len(pcm) / 2 / audio.MIC_RATE, 1.0), True), name="conversation", daemon=True).start()
+            threading.Thread(target=self._converse, args=(turn, audio.Recording(pcm, len(pcm) / 2 / audio.MIC_RATE, 1.0), True, unnamed), name="conversation", daemon=True).start()
         self.host.call(go)
 
     def _wake_failed(self, e: audio.AudioError) -> None:
@@ -456,24 +573,28 @@ class Jarvis:
         self.host.call(later)
 
     # ================================================================ conversation (worker threads)
-    def _converse(self, turn: Turn, rec: audio.Recording, called: bool = False) -> None:
+    def _converse(self, turn: Turn, rec: audio.Recording, called: bool = False, unnamed: bool = False) -> None:
         try:
             if rec.peak < 0.004:
                 self._ui(turn, self.overlay.notice, "I couldn't hear anything. Is the microphone muted?", 4)
                 return
             r = self.helper.transcribe(rec.pcm, audio.MIC_RATE)
             log.info("transcribed in %d ms%s", r["ms"], f" (including {r['load_ms']} ms loading)" if r.get("load_ms", 0) > 50 else "")
+            if unnamed and (not re.search(r"\w", r["text"]) or DONE.match(without_over(r["text"]).strip())):       # a cough, or "thank you": the conversation is over
+                self._ui(turn, self.overlay.hide)
+                return
             if not re.search(r"\w", r["text"]):
                 self._ui(turn, self.overlay.notice, "I didn't catch that.", 2.5, False)
                 return
             text = r["text"]
             if called:                                                  # the small model only suspects; his real hearing must find the name too
-                name = re.search(r"\b(?:hey |hi |ok |okay )?(?:[jgy]|ch|tr)[ae]r?v[ie](?:s|ce|se)\b", text, re.I)
+                name = unnamed or re.search(r"\b(?:hey |hi |ok |okay )?(?:[jgy]|ch|tr)[ae]r?v[ie](?:s|ce|se)\b", text, re.I)
                 if not name:
                     log.info("wake word: a false alarm")
                     self._ui(turn, self.overlay.hide)
                     return
-                text = without_over(text[name.start():])
+                text = without_over(text if unnamed else text[name.start():])
+                self._follow = not turn.cancelled
             self.handle(turn, text)
         except HelperError as e:
             log.warning("helper: %s", e)
@@ -532,6 +653,7 @@ class Jarvis:
                 self._ui(turn, self.overlay.hide)
             return
         chess = self.config["vision.enabled"] and wants_chess(text)
+        marked = 0 if chess else about_selection(text)
         if self.brain is None:
             self._without_ai(turn, text, chess)
             return
@@ -545,6 +667,8 @@ class Jarvis:
                     turn.outside = True
                 elif wants_screen(text):
                     parts[1:1] = self._try_look(turn)
+            elif marked and (found := self._try_selection(turn, marked)):
+                parts[1:1] = found
             elif self.config["vision.enabled"] and self.config["vision.consent"] != "text" and wants_screen(text):
                 parts[1:1] = self._try_look(turn)
             elif points_at_window(text) and ordered(text) and any(s["name"] == "control" for s in self.toolbox.specs()):
@@ -576,7 +700,7 @@ class Jarvis:
         self._record("You", text)
         self._deliver(turn, reply)
 
-    LOCAL = re.compile(r"\b(volume|timer|countdown|mute|unmute)\b", re.I)
+    LOCAL = re.compile(r"\b(volume|brightness|timer|countdown|mute|unmute)\b", re.I)
 
     def _shortcut(self, turn, name: str, steps: list[str]) -> str:
         """Does what he can do by himself at once. Returns the rest for the AI, "" when nothing is left."""
@@ -621,6 +745,20 @@ class Jarvis:
         """You told him to click or type something: he reads the window first, which saves asking the AI twice."""
         r = self.toolbox.run(Call("0", "control", {"action": "controls"}), turn)
         return [] if r["error"] else [{"t": "text", "text": "control has already listed the window for this request:\n" + r["parts"][0]["text"]}]
+
+    def _try_selection(self, turn, how: int) -> list:
+        """"Translate this", "make this polite": what you have selected answers what "this" is, and no picture is needed."""
+        if not any(s["name"] == "selected_text" for s in self.toolbox.specs()):
+            return []
+        try:
+            text = self.toolbox.selection(turn, how > 1)
+        except Exception as e:
+            log.info("no selection: %s", e)
+            return []
+        if not text:
+            return []
+        turn.outside = True
+        return [{"t": "text", "text": "selected_text has already been read for this request. The user has selected:\n" + text}]
 
     def _try_look(self, turn) -> list:
         try:
@@ -798,12 +936,14 @@ class Jarvis:
             return
         joined = f"{self._captions} {text}".strip()
         self._captions = joined if len(joined) <= 240 else text
+        self._aloud = [self._aloud[1], text]
         self.overlay.speaking(self._captions)
 
     def _voice_done(self) -> None:
         self._captions = ""
         if self.question is None and not self.recorder.active and self.overlay.state == "speaking":
             self.overlay.rest()
+        self._keep_talking()
 
     def _finish_turn(self, turn: Turn) -> None:
         if self.turn is turn:
@@ -812,6 +952,7 @@ class Jarvis:
                 self.player.stop()                                     # nothing to say after all: let the speakers sleep
                 if self.overlay.state == "thinking":
                     self.overlay.hide()
+                self._keep_talking()
 
     def _job_step(self, text: str) -> None:
         def show():
